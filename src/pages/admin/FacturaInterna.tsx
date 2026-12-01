@@ -63,8 +63,8 @@ function Tarjeta({ rotulo, valor, pie, fuerte }: { rotulo: string; valor: string
 }
 
 /** Un costo que se puede cargar o corregir en el lugar. */
-function CampoCosto({ articulo, costo, alGuardar, abierto = false }: {
-  articulo: string; costo: number | null; alGuardar: () => void; abierto?: boolean;
+function CampoCosto({ articulo, costo, mes, alGuardar, abierto = false }: {
+  articulo: string; costo: number | null; mes: string; alGuardar: () => void; abierto?: boolean;
 }) {
   const [editando, setEditando] = useState(abierto);
   const [valor, setValor] = useState(costo == null ? '' : String(costo));
@@ -78,7 +78,7 @@ function CampoCosto({ articulo, costo, alGuardar, abierto = false }: {
     setGuardando(true);
     setError(null);
     try {
-      await guardarCostoQuimwey(articulo, n);
+      await guardarCostoQuimwey(articulo, n, mes);
       setEditando(abierto);
       alGuardar();
     } catch (e) {
@@ -276,6 +276,9 @@ export default function FacturaInterna() {
             {mesEnCurso && datos.ultimo_comprobante && (
               <> Mes en curso: el último comprobante sincronizado es del {fechaCorta(datos.ultimo_comprobante)}.</>
             )}
+            {datos.lista && (
+              <> Costos: lista {datos.lista.nombre}, vigente desde el {fechaCorta(datos.lista.desde)}. Un costo que se cargue acá vale para esa lista; los meses con otra lista no cambian.</>
+            )}
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 mb-4">
@@ -310,7 +313,7 @@ export default function FacturaInterna() {
                       {s.producto} <span className="text-slate-400 font-normal">({s.articulo})</span>
                     </span>
                     <span className="w-20 text-right text-slate-600">{fmtNum(s.kg)} L/kg</span>
-                    <CampoCosto articulo={s.articulo} costo={null} alGuardar={recargar} abierto />
+                    <CampoCosto articulo={s.articulo} costo={null} mes={datos.mes} alGuardar={recargar} abierto />
                   </div>
                 ))}
               </div>
@@ -416,7 +419,7 @@ export default function FacturaInterna() {
                         <td className="px-4 py-2.5 text-right text-slate-500">{p.sin_cargo ? fmtNum(p.sin_cargo) : '—'}</td>
                         <td className="px-4 py-2.5 text-right text-red-600">{p.volvio ? `−${fmtNum(p.volvio)}` : '—'}</td>
                         <td className="px-4 py-2.5 text-right">
-                          <CampoCosto key={`${p.articulo}-${p.costo}`} articulo={p.articulo} costo={p.costo} alGuardar={recargar} />
+                          <CampoCosto key={`${datos.mes}-${p.articulo}-${p.costo}`} articulo={p.articulo} costo={p.costo} mes={datos.mes} alGuardar={recargar} />
                         </td>
                         <td className={`px-4 py-2.5 text-right font-semibold ${p.importe == null ? 'text-amber-600' : 'text-slate-900'}`}>
                           {p.importe == null ? 'sin costo' : fmtPesos.format(p.importe)}

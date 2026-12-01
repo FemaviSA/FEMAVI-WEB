@@ -41,6 +41,8 @@ export interface FacturaInterna {
   desde: string;
   hasta: string;
   ultimo_comprobante: string | null;
+  /** La lista de Quimwey que rige el mes: la última que arrancó hasta el día 1. */
+  lista?: { desde: string; nombre: string } | null;
   totales: {
     /** Lo que se les facturó a los clientes en el mes (sistema viejo, precio de venta, menos NC). */
     facturado: number;
@@ -92,7 +94,9 @@ export async function mesesFacturaInterna(): Promise<string[]> {
   return data as string[];
 }
 
-export async function guardarCostoQuimwey(articulo: string, costo: number | null): Promise<void> {
-  const { error } = await supabase.rpc('admin_guardar_costo_quimwey', { p_articulo: articulo, p_costo: costo });
+/** El costo se guarda en la lista de Quimwey que rige `mes` (AAAA-MM-01), no
+ *  en las anteriores: cada lista vale desde su fecha hasta la siguiente (0107). */
+export async function guardarCostoQuimwey(articulo: string, costo: number | null, mes: string): Promise<void> {
+  const { error } = await supabase.rpc('admin_guardar_costo_quimwey', { p_articulo: articulo, p_costo: costo, p_mes: mes });
   if (error) throw new Error(error.message);
 }

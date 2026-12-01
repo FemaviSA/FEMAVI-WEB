@@ -288,7 +288,18 @@ export default function Pedidos() {
                       {v.volumen ? `${fmtNum(v.volumen)} L/kg` : '—'}
                     </td>
                     <td className="px-4 py-3 text-right font-semibold text-slate-900 whitespace-nowrap">{fmtPesos.format(Number(p.total) || 0)}</td>
-                    <td className="px-4 py-3"><ChipEstado estado={p.status} /></td>
+                    <td className="px-4 py-3">
+                      <ChipEstado estado={p.status} />
+                      {/* ARCA no informó la condición de IVA y el vendedor ya
+                          no la elige: hay que completarla desde el pedido.
+                          Solo en el cliente nuevo: de uno que ya existe, la
+                          condición la tiene su ficha del sistema viejo. */}
+                      {!p.tax_condition && p.is_new_client && p.status !== 'rechazado' && (
+                        <span className="block mt-1 text-[10px] font-bold text-amber-700 bg-amber-50 ring-1 ring-amber-200 px-1.5 py-0.5 rounded w-fit">
+                          FALTA IVA
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 );
               })}

@@ -52,6 +52,18 @@ export interface OrderInput {
 const txt = (v?: string | null) => v?.trim() || null;
 
 /**
+ * Las condiciones de IVA que se pueden facturar. El vendedor NO las elige
+ * (01/12/2026): las pone ARCA con el CUIT y el campo queda bloqueado, porque
+ * elegidas a mano entraba cualquier cosa y para facturar eso es peor que nada.
+ * Esta lista queda para administración, que completa desde el panel cuando
+ * ARCA no la informa.
+ */
+export const CONDICIONES_IVA = [
+  'Responsable Inscripto', 'Monotributo', 'Exento',
+  'Consumidor Final', 'No Responsable',
+] as const;
+
+/**
  * La condición de pago se elige de esta lista y es obligatoria (06/10/2026).
  * La base controla la misma lista al guardar un pedido nuevo (pedido_insertar).
  */

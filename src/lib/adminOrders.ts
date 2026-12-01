@@ -129,7 +129,10 @@ export async function cambiarEstado(id: number, estado: Estado, motivo?: string)
 }
 
 /** Datos que completa administración: ciclo de ventas y número del cliente nuevo. */
-export async function completarDatos(id: number, datos: { sales_cycle?: string | null; client_code?: string | null }): Promise<void> {
+export async function completarDatos(
+  id: number,
+  datos: { sales_cycle?: string | null; client_code?: string | null; tax_condition?: string | null },
+): Promise<void> {
   const { error } = await supabase.from('orders').update(datos).eq('id', id);
   if (error) throw new Error(error.message);
 }

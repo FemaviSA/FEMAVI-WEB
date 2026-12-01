@@ -352,6 +352,9 @@ export default function SellerOrder() {
             revisarCuit={revisarCuit}
             companeros={companeros}
             consultarArca={arcaDelVendedor}
+            // El vendedor no elige la condición de IVA: la pone ARCA con el
+            // CUIT. Vale para los dos proyectos.
+            ivaSoloDeArca
             zonaDe={proyecto === 'femway' ? zonaFemway : undefined}
             guardar={(input) => createOrder(input, seller.token)}
             alGuardar={(pedido) => { setNumero(pedido.order_number ?? ''); window.scrollTo(0, 0); }}

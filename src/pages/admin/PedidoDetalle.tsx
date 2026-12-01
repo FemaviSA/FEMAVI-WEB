@@ -7,7 +7,7 @@ import {
   type Pedido, type CambioEstado, type Estado, ETIQUETA_ESTADO, SIGUIENTE,
   cambiarEstado, completarDatos, historialDe, volumenDe, fmtNum, fmtPesos,
 } from '../../lib/adminOrders';
-import { sendOrderNotification } from '../../lib/orders';
+import { sendOrderNotification, CONDICIONES_IVA } from '../../lib/orders';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio',
   'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -70,6 +70,16 @@ export default function PedidoDetalle({
     && !!pedido.aprobado_notificado_at && !!pedido.updated_at
     && new Date(pedido.updated_at).getTime() > new Date(pedido.aprobado_notificado_at).getTime();
   const [reenviado, setReenviado] = useState(false);
+  /**
+   * El vendedor ya no elige la condición de IVA: la pone ARCA con el CUIT, y
+   * cuando ARCA no la informa el pedido entra sin ella y la completamos acá.
+   * Sale solo en el cliente nuevo: de uno que ya existe, la condición la tiene
+   * su ficha del sistema viejo, así que el campo vacío no molesta a nadie (y
+   * así era en los 224 pedidos anteriores al cambio). Sale también después de
+   * aprobado, porque es al facturar donde hace falta.
+   */
+  const [iva, setIva] = useState('');
+  const faltaIva = !pedido.tax_condition && pedido.is_new_client && pedido.status !== 'rechazado';
 
   const hacer = async (fn: () => Promise<void>) => {
     setError(null);
@@ -135,6 +145,29 @@ export default function PedidoDetalle({
           {pedido.is_new_client && (
             <div className="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800">
               <strong>Cliente nuevo.</strong> Cuando le asignen número, cargalo abajo: así sus próximos pedidos se reconocen como del mismo cliente.
+            </div>
+          )}
+
+          {/* ARCA no informó la condición de IVA y el vendedor no la elige:
+              se completa acá, que es el único lugar donde se puede. */}
+          {faltaIva && (
+            <div className="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900">
+              <strong>Falta la condición de IVA.</strong> ARCA no la informó para este CUIT, así que
+              el vendedor cargó el pedido sin ella. Completala acá antes de facturar —abajo, en
+              "Antes de aprobar", podés consultar el CUIT en ARCA para ver qué dice.
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <select value={iva} onChange={e => setIva(e.target.value)}
+                  className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-sm">
+                  <option value="">Elegí una…</option>
+                  {CONDICIONES_IVA.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <button
+                  disabled={trabajando || !iva}
+                  onClick={() => hacer(() => completarDatos(pedido.id, { tax_condition: iva }))}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700 disabled:opacity-50">
+                  <Check className="w-4 h-4" /> Guardar
+                </button>
+              </div>
             </div>
           )}
 

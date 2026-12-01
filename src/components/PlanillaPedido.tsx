@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Plus, Trash2, Copy } from 'lucide-react';
 import { useProducts } from '../hooks/useProducts';
-import { sendOrderNotification, CONDICIONES_PAGO, type OrderCreated, type OrderInput } from '../lib/orders';
+import { sendOrderNotification, CONDICIONES_PAGO, CONDICIONES_IVA, type OrderCreated, type OrderInput } from '../lib/orders';
 import type { ClienteSugerido, DatosCliente } from '../lib/historial';
 import type { PersonaArca } from '../lib/arca';
 
@@ -21,10 +21,6 @@ export const money = new Intl.NumberFormat('es-AR', {
   style: 'currency', currency: 'ARS', minimumFractionDigits: 2,
 });
 
-const CONDICIONES_IVA = [
-  'Responsable Inscripto', 'Monotributo', 'Exento',
-  'Consumidor Final', 'No Responsable',
-];
 
 
 
@@ -172,6 +168,13 @@ interface Props {
    */
   consultarArca?: (cuit: string) => Promise<PersonaArca>;
   /**
+   * La condición de IVA la pone ARCA y no se puede tocar: es la planilla del
+   * vendedor. Si ARCA no la informa, el pedido entra igual con el campo vacío
+   * y administración la completa desde el panel. Antes se elegía de una lista
+   * y entraba cualquier cosa, que para facturar es peor que nada (01/12/2026).
+   */
+  ivaSoloDeArca?: boolean;
+  /**
    * La zona de reparto que corresponde a la ciudad (y, si hace falta, la
    * dirección) de entrega, o null si no se reconoce. Con esto la zona se
    * completa sola al escribir la ciudad. Es cosa de FemWay.
@@ -215,7 +218,7 @@ export interface PedidoInicial {
 export default function PlanillaPedido({
   casillasAgente, cliente, guardar, alGuardar,
   validar, alFallar, alEncontrarCliente, alElegirSugerencia, revisarCuit, aviso, companeros = [],
-  inicial, textoBoton = 'Enviar pedido', avisar = true, consultarArca, zonaDe,
+  inicial, textoBoton = 'Enviar pedido', avisar = true, consultarArca, ivaSoloDeArca = false, zonaDe,
 }: Props) {
   const { products } = useProducts();
 
@@ -396,11 +399,15 @@ export default function PlanillaPedido({
 
   useEffect(() => {
     const digitos = f.cuit.replace(/[^0-9]/g, '');
-    if (!consultarArca || !f.is_new_client || !cuitValido(digitos)) {
-      if (!f.is_new_client || digitos.length < 11) setArca(null);
-      if (digitos.length === 11 && !cuitValido(digitos) && f.is_new_client) {
-        setArca({ estado: 'error', mensaje: 'Ese CUIT no es válido: revisá los números.' });
-      }
+    // Con el cliente nuevo se consulta para traerle los datos. Cuando la
+    // condición de IVA la pone ARCA, se consulta también por un cliente que ya
+    // existe: es la única forma de que el campo salga lleno, porque la ficha
+    // del sistema viejo no la trae.
+    const puedeConsultar = !!consultarArca && (f.is_new_client || ivaSoloDeArca);
+    if (!puedeConsultar || !cuitValido(digitos)) {
+      setArca(digitos.length === 11 && !cuitValido(digitos) && f.is_new_client
+        ? { estado: 'error', mensaje: 'Ese CUIT no es válido: revisá los números.' }
+        : null);
       return;
     }
     if (digitos === ultimoCuitArca.current) return;
@@ -421,10 +428,16 @@ export default function PlanillaPedido({
           const iva = ivaDeArca(d.condicion);
           setF(p => ({
             ...p,
-            company: (d.razon_social ?? '').replace(/\s+/g, ' ').trim() || p.company,
-            bill_address: p.bill_address.trim() || direccion,
-            bill_city: p.bill_city.trim() || ciudad,
-            tax_condition: p.tax_condition || iva || '',
+            // De un cliente que ya existe mandan sus datos los de su ficha:
+            // de ARCA se toma solo la condición de IVA.
+            ...(p.is_new_client ? {
+              company: (d.razon_social ?? '').replace(/\s+/g, ' ').trim() || p.company,
+              bill_address: p.bill_address.trim() || direccion,
+              bill_city: p.bill_city.trim() || ciudad,
+            } : {}),
+            // Con el campo bloqueado manda ARCA y nada más: si no la informa
+            // queda vacío a propósito, y lo completa administración.
+            tax_condition: ivaSoloDeArca ? (iva ?? '') : (p.tax_condition || iva || ''),
           }));
         })
         .catch(e => {
@@ -435,7 +448,7 @@ export default function PlanillaPedido({
     }, 500);
     return () => { vigente = false; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [f.cuit, f.is_new_client, consultarArca]);
+  }, [f.cuit, f.is_new_client, consultarArca, ivaSoloDeArca]);
 
   const [sugerencias, setSugerencias] = useState<ClienteSugerido[]>([]);
   // Lo tipeado en "Nombre / Razón social". Vive aparte del formulario para que
@@ -562,7 +575,9 @@ export default function PlanillaPedido({
       if (!f.bill_address.trim()) faltan.push('la dirección fiscal');
       if (!f.phone.trim()) faltan.push('el WhatsApp');
       if (!f.email.trim()) faltan.push('el e-mail');
-      if (!f.tax_condition) faltan.push('la condición de IVA');
+      // La condición de IVA no se pide: la trae ARCA, y si no la informa el
+      // pedido entra igual y la completa administración.
+      if (!ivaSoloDeArca && !f.tax_condition) faltan.push('la condición de IVA');
       if (!f.cuit.trim()) faltan.push('el CUIT');
       if (!f.delivery_address.trim()) faltan.push('la dirección de entrega');
       if (!f.ship_city.trim()) faltan.push('la ciudad y provincia de entrega');
@@ -880,11 +895,31 @@ export default function PlanillaPedido({
                 <input type="email" style={campo} value={f.email} onChange={set('email')} />
               </Casilla>
 
-              <Casilla rot={`Condición IVA${obligNuevo}`} span={4}>
-                <select style={{ ...campo, cursor: 'pointer' }} value={f.tax_condition} onChange={set('tax_condition')}>
-                  <option value="">—</option>
-                  {CONDICIONES_IVA.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
+              {/* La pone ARCA con el CUIT y no se toca: antes se elegía de una
+                  lista y entraba cualquier cosa. Si ARCA no la informa, queda
+                  vacía y la completa administración, pero el pedido sale. */}
+              <Casilla rot={ivaSoloDeArca ? 'Condición IVA (la pone ARCA)' : `Condición IVA${obligNuevo}`} span={4}>
+                {ivaSoloDeArca ? (
+                  <>
+                    <div style={{
+                      ...campo, display: 'flex', alignItems: 'center',
+                      background: C.bg, color: f.tax_condition ? C.text : C.textLight,
+                      fontWeight: f.tax_condition ? 700 : 400,
+                    }}>
+                      {f.tax_condition || (arca?.estado === 'buscando' ? 'buscando…' : '—')}
+                    </div>
+                    {!f.tax_condition && arca?.estado !== 'buscando' && cuitValido(f.cuit.replace(/[^0-9]/g, '')) && (
+                      <span style={{ fontSize: 10, color: '#b45309', fontWeight: 700, display: 'block' }}>
+                        ARCA no la informa: la completa administración
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <select style={{ ...campo, cursor: 'pointer' }} value={f.tax_condition} onChange={set('tax_condition')}>
+                    <option value="">—</option>
+                    {CONDICIONES_IVA.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                )}
               </Casilla>
               <Casilla rot={`CUIT${obligNuevo}`} span={3}>
                 <input style={campo} value={f.cuit} onChange={set('cuit')} placeholder="30-12345678-9" />

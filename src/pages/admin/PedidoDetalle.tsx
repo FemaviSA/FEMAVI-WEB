@@ -5,7 +5,7 @@ import ControlesPedido from '../../components/ControlesPedido';
 import ConsultaArca from '../../components/ConsultaArca';
 import {
   type Pedido, type CambioEstado, type Estado, ETIQUETA_ESTADO, SIGUIENTE,
-  cambiarEstado, completarDatos, historialDe, volumenDe, fmtNum, fmtPesos,
+  cambiarEstado, volverAConfirmar, completarDatos, historialDe, volumenDe, fmtNum, fmtPesos,
 } from '../../lib/adminOrders';
 import { sendOrderNotification, CONDICIONES_IVA } from '../../lib/orders';
 
@@ -256,8 +256,10 @@ export default function PedidoDetalle({
                         }
                         await cambiarEstado(pedido.id, siguiente.estado);
                         // Aprobado: le llega a ventas@ con la planilla, para
-                        // imprimir y cargar en el sistema viejo.
-                        if (siguiente.estado === 'aprobado' && !(await sendOrderNotification(pedido.id, 'aprobado'))) {
+                        // imprimir y cargar en el sistema viejo. Si ya había
+                        // estado aprobado, sale de nuevo como ACTUALIZADO.
+                        if (siguiente.estado === 'aprobado'
+                          && !(await sendOrderNotification(pedido.id, 'aprobado', !!pedido.aprobado_notificado_at))) {
                           setError('El pedido quedó aprobado, pero no salió el mail a ventas@. Avisales a mano.');
                         }
                       })}
@@ -288,6 +290,29 @@ export default function PedidoDetalle({
                     >
                       {trabajando ? <Loader2 className="w-4 h-4 animate-spin" /> : <PhoneCall className="w-4 h-4" />}
                       Dejar a confirmar
+                    </button>
+                  )}
+                  {/* Se aprobó, pero todavía había que hablar con el cliente. */}
+                  {pedido.status === 'aprobado' && (
+                    <button
+                      disabled={trabajando}
+                      onClick={() => {
+                        if (!confirm(`¿Pasar el pedido ${pedido.order_number ?? ''} a "A confirmar"?\n\n`
+                          + 'Deja de sumarle a la facturación del vendedor hasta que se apruebe de nuevo.'
+                          + (pedido.aprobado_notificado_at
+                            ? '\n\nVentas ya recibió la planilla y no se le avisa solo: deciles que no lo carguen ni lo facturen.'
+                            : ''))) return;
+                        hacer(async () => {
+                          await volverAConfirmar(pedido.id);
+                          if (!(await sendOrderNotification(pedido.id, 'a_confirmar'))) {
+                            setError('Quedó a confirmar, pero no salió el mail con la planilla. Volvé a pedirla desde el pedido.');
+                          }
+                        });
+                      }}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-violet-300 bg-violet-50 text-violet-800 text-sm font-semibold hover:bg-violet-100 disabled:opacity-50"
+                    >
+                      {trabajando ? <Loader2 className="w-4 h-4 animate-spin" /> : <PhoneCall className="w-4 h-4" />}
+                      Pasar a "A confirmar"
                     </button>
                   )}
                   {/* Otra copia para imprimir, cuando se perdió la primera. */}

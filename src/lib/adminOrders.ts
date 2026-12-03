@@ -128,6 +128,22 @@ export async function cambiarEstado(id: number, estado: Estado, motivo?: string)
   if (error) throw new Error(error.message);
 }
 
+/**
+ * Un pedido aprobado vuelve a esperar al cliente: deja de sumarle al vendedor.
+ * Se marca como tocado (updated_at) porque ventas@ ya recibió la planilla: al
+ * aprobarlo otra vez, la función de mails solo la reenvía, como ACTUALIZADO,
+ * si el pedido cambió después del aviso anterior.
+ */
+export async function volverAConfirmar(id: number): Promise<void> {
+  const { data, error } = await supabase
+    .from('orders')
+    .update({ status: 'a_confirmar', updated_at: new Date().toISOString() })
+    .eq('id', id).eq('status', 'aprobado')
+    .select('id');
+  if (error) throw new Error(error.message);
+  if (!data?.length) throw new Error('El pedido ya no está aprobado. Actualizá la página.');
+}
+
 /** Datos que completa administración: ciclo de ventas y número del cliente nuevo. */
 export async function completarDatos(
   id: number,

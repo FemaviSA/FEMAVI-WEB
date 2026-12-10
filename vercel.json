@@ -893,6 +893,10 @@
   ],
   "rewrites": [
     {
+      "source": "/sb/:path+",
+      "destination": "https://lhqawwjszwjzxxsonvwa.supabase.co/:path+"
+    },
+    {
       "source": "/catalogo/:path*",
       "destination": "/app.html"
     },

@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { supabase, SUPABASE_BASE_URL } from './supabase';
 
 export interface OrderItem {
   product: string;
@@ -194,7 +194,7 @@ export async function sendOrderNotification(
    */
   reenvio = false,
 ): Promise<boolean> {
-  const url = import.meta.env.VITE_SUPABASE_URL as string;
+  const url = SUPABASE_BASE_URL;
   const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
   if (!url) return false;
 

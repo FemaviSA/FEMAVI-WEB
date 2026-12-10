@@ -35,7 +35,13 @@ export async function verifySellerPin(code: string, pin: string): Promise<PinRes
 
   if (error) {
     console.warn('[sellers] verify error:', error.message);
-    throw new Error('No pudimos validar el PIN. Revisá la conexión e intentá de nuevo.');
+    // El detalle técnico va al final: sin él no hay forma de saber, a la
+    // distancia, por qué falló en el celular de un vendedor.
+    const detalle = [error.code, error.message].filter(Boolean).join(' ').slice(0, 160);
+    throw new Error(
+      'No pudimos validar el PIN. Revisá la conexión e intentá de nuevo.' +
+      (detalle ? ` (Detalle: ${detalle})` : ''),
+    );
   }
 
   if (data?.ok && data?.token) {

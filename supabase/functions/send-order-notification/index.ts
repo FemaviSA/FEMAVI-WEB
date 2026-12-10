@@ -97,6 +97,11 @@ Deno.serve(async (req: Request) => {
     // libre: solo sale si la edición es posterior al aviso, y una vez mandado
     // deja de estar disponible hasta la próxima edición.
     const reenvioAprobado = reenvio === true && aprobado;
+    // La copia de "a confirmar" que se pide desde el panel ("Mandarme la
+    // planilla de nuevo") va a santiago@ y a ventas@ (pedido de Santiago,
+    // 10/12/2026). El primer mail de "a confirmar" sigue yendo a quienes
+    // revisan. Como ventas@ recibe un pedido sin aprobar, el mail lo dice.
+    const copiaAConfirmar = reenvio === true && aConfirmar;
     // Para el reenvío la condición es "se editó después del aviso", que
     // compara dos columnas entre sí: eso no se puede filtrar de una, así que
     // se lee, se verifica y se pisa la marca solo si sigue siendo la leída.
@@ -155,14 +160,14 @@ Deno.serve(async (req: Request) => {
     // prueba en las otras. Deliberadamente NO acepta una dirección arbitraria:
     // si la aceptara, cualquiera podría usar esta función para mandar mail con
     // el dominio de FEMAVI a donde quisiera.
-    // "A confirmar" va a los mismos que revisan, nunca a ventas@: todavía no
-    // hay nada que cargar en el sistema viejo.
+    // "A confirmar" va a los mismos que revisan; la copia pedida desde el
+    // panel va además a ventas@, avisando que todavía no hay que cargarlo.
     const revisan = o.proyecto === "femway"
       ? ["andrea@femavi.com.ar", "santiago@femavi.com.ar"]
       : ["santiago@femavi.com.ar"];
     const destinatarios = prueba === true
       ? ["santiago@femavi.com.ar"]
-      : aprobado || diferido
+      : aprobado || diferido || copiaAConfirmar
         ? ["ventas@femavi.com.ar", "santiago@femavi.com.ar"]
         : revisan;
 
@@ -547,6 +552,8 @@ Deno.serve(async (req: Request) => {
 
       (aprobado
         ? '<div style="padding:10px 14px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:6px;font-size:13px;margin-bottom:6px"><strong>Pedido aprobado.</strong> La planilla va adjunta para imprimir y cargar en el sistema.</div>'
+        : copiaAConfirmar
+          ? '<div style="padding:10px 14px;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;font-size:13px;margin-bottom:6px"><strong>Todavía NO está aprobado: falta confirmarlo con el cliente.</strong> Es una copia de la planilla para imprimir y llamarlo. No cargarlo ni facturarlo hasta que se apruebe: ahí llega el mail de APROBADO.</div>'
         : aConfirmar
           ? '<div style="padding:10px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;font-size:13px;margin-bottom:6px"><strong>Falta confirmarlo con el cliente.</strong> La planilla va adjunta para imprimir y llamarlo. Todavía no le suma al vendedor: cuando el cliente confirme, aprobalo desde el panel y recién ahí le llega a ventas@.</div>'
           : '<div style="padding:10px 14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;font-size:13px;margin-bottom:6px"><strong>Pedido nuevo para revisar.</strong> Aprobalo o rechazalo desde el panel: al aprobarlo le llega a ventas@ para cargar.</div>') +
@@ -597,7 +604,7 @@ Deno.serve(async (req: Request) => {
 
     const asunto = (prueba === true ? "[PRUEBA] " : "") + (esFemway ? "[FemWay] " : "") +
       (reenvioAprobado ? (vieneDeDiferido ? "SALE (era diferido) · " : "ACTUALIZADO · ") : "") +
-      (aprobado ? "APROBADO · " : aConfirmar ? "A CONFIRMAR · " : "Para revisar · ") +
+      (aprobado ? "APROBADO · " : copiaAConfirmar ? "A CONFIRMAR (sin aprobar, no cargar) · " : aConfirmar ? "A CONFIRMAR · " : "Para revisar · ") +
       "Pedido " + dato(o.order_number) + " · " + dato(o.account) +
       " · " + vendedor + " · " + dato(o.company);
 

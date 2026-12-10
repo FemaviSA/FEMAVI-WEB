@@ -189,8 +189,9 @@ export async function sendOrderNotification(
   tipo: 'ingreso' | 'a_confirmar' | 'aprobado' | 'diferido' = 'ingreso',
   /**
    * Reenvío de un pedido aprobado que se editó después de que saliera el mail:
-   * ventas@ tiene una planilla vieja en la mano. Solo vale con "aprobado", y
-   * la función lo rechaza si el pedido no cambió desde el último aviso.
+   * ventas@ tiene una planilla vieja en la mano. Con "aprobado" la función lo
+   * rechaza si el pedido no cambió desde el último aviso. Con "a_confirmar"
+   * es la copia pedida desde el panel: va a santiago@ y a ventas@.
    */
   reenvio = false,
 ): Promise<boolean> {

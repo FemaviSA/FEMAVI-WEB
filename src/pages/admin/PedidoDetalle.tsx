@@ -398,13 +398,14 @@ export default function PedidoDetalle({
                     <button
                       disabled={trabajando}
                       onClick={() => hacer(async () => {
-                        if (!(await sendOrderNotification(pedido.id, 'a_confirmar'))) {
+                        // La copia va a santiago@ y a ventas@.
+                        if (!(await sendOrderNotification(pedido.id, 'a_confirmar', true))) {
                           setError('No salió el mail. Si lo pediste recién, esperá un minuto y probá de nuevo.');
                         }
                       })}
                       className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50"
                     >
-                      <Printer className="w-4 h-4" /> Mandarme la planilla de nuevo
+                      <Printer className="w-4 h-4" /> Mandar la planilla de nuevo (santiago@ y ventas@)
                     </button>
                   )}
                   {/* Es para mandar más adelante: queda en su solapa, ordenado por fecha. */}

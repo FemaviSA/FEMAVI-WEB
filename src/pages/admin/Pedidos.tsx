@@ -8,7 +8,28 @@ import PedidoDetalle, { ChipEstado } from './PedidoDetalle';
 import {
   type Pedido, type Vendedor, type Estado, ESTADOS, ETIQUETA_ESTADO,
   listarPedidos, listarVendedores, volumenDe, fmtNum, fmtPesos, fmtFecha, exportarCsv,
+  diasHasta, fmtDia,
 } from '../../lib/adminOrders';
+
+/**
+ * El recuadro de cuándo sale un diferido: rojo si es hoy o ya pasó, amarillo
+ * si falta una semana o menos, gris si falta más. Es para ver de un vistazo,
+ * scrolleando la solapa, cuál hay que mandar.
+ */
+function SaleEl({ fecha }: { fecha: string }) {
+  const dias = diasHasta(fecha);
+  const tono = dias <= 0 ? 'bg-red-50 ring-red-300 text-red-800'
+    : dias <= 7 ? 'bg-amber-50 ring-amber-300 text-amber-900'
+      : 'bg-slate-50 ring-slate-200 text-slate-700';
+  return (
+    <div className={`inline-block rounded-lg ring-1 px-3 py-1.5 text-center min-w-[104px] ${tono}`}>
+      <div className="text-sm font-bold whitespace-nowrap">{fmtDia(fecha)}</div>
+      <div className="text-[11px] font-semibold">
+        {dias === 0 ? 'sale hoy' : dias < 0 ? `se pasó ${-dias} día${dias === -1 ? '' : 's'}` : `faltan ${dias} día${dias === 1 ? '' : 's'}`}
+      </div>
+    </div>
+  );
+}
 
 type Pestaña = Estado | 'todos';
 
@@ -100,10 +121,15 @@ export default function Pedidos() {
     return c;
   }, [filtradosSinEstado]);
 
-  const visibles = useMemo(
-    () => (pestaña === 'todos' ? filtradosSinEstado : filtradosSinEstado.filter(p => p.status === pestaña)),
-    [filtradosSinEstado, pestaña],
-  );
+  const visibles = useMemo(() => {
+    const lista = pestaña === 'todos' ? filtradosSinEstado : filtradosSinEstado.filter(p => p.status === pestaña);
+    // Diferidos: por el día en que salen, el más cercano arriba.
+    if (pestaña === 'diferido') {
+      return [...lista].sort((a, b) => (a.diferido_para ?? '9999').localeCompare(b.diferido_para ?? '9999'));
+    }
+    return lista;
+  }, [filtradosSinEstado, pestaña]);
+  const verSale = pestaña === 'diferido';
 
   // Los rechazados no suman, salvo que se esté mirando justamente esa pestaña.
   const totales = useMemo(() => {
@@ -184,7 +210,7 @@ export default function Pedidos() {
 
       {/* Pestañas por estado */}
       <div className="flex gap-1 overflow-x-auto pb-1 mb-4">
-        {(['recibido', 'a_confirmar', 'aprobado', 'rechazado', 'todos'] as Pestaña[]).map(e => (
+        {(['recibido', 'a_confirmar', 'diferido', 'aprobado', 'rechazado', 'todos'] as Pestaña[]).map(e => (
           <button key={e} onClick={() => setPestaña(e)}
             className={`whitespace-nowrap px-3 py-2 rounded-lg text-sm font-medium transition ${
               pestaña === e ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
@@ -254,6 +280,7 @@ export default function Pedidos() {
           <table className="w-full text-sm min-w-[820px]">
             <thead className="bg-slate-50 text-[11px] text-slate-500 uppercase tracking-wide">
               <tr>
+                {verSale && <th className="text-left px-4 py-3">Sale</th>}
                 <th className="text-left px-4 py-3">N°</th>
                 <th className="text-left px-4 py-3">Fecha</th>
                 <th className="text-left px-4 py-3">Vendedor</th>
@@ -269,6 +296,9 @@ export default function Pedidos() {
                 const v = volumenDe(p.items);
                 return (
                   <tr key={p.id} onClick={() => setAbierto(p.id)} className="border-t border-slate-100 hover:bg-slate-50 cursor-pointer">
+                    {verSale && (
+                      <td className="px-4 py-3">{p.diferido_para ? <SaleEl fecha={p.diferido_para} /> : '—'}</td>
+                    )}
                     <td className="px-4 py-3 font-semibold text-slate-900">{p.order_number ?? '—'}</td>
                     <td className="px-4 py-3 text-slate-500 whitespace-nowrap">{fmtFecha(p.created_at)}</td>
                     <td className="px-4 py-3 text-slate-700">
@@ -290,6 +320,10 @@ export default function Pedidos() {
                     <td className="px-4 py-3 text-right font-semibold text-slate-900 whitespace-nowrap">{fmtPesos.format(Number(p.total) || 0)}</td>
                     <td className="px-4 py-3">
                       <ChipEstado estado={p.status} />
+                      {/* En las otras solapas, el diferido dice igual cuándo sale. */}
+                      {!verSale && p.status === 'diferido' && p.diferido_para && (
+                        <span className="block mt-1 text-[11px] font-semibold text-orange-700 whitespace-nowrap">sale {fmtDia(p.diferido_para)}</span>
+                      )}
                       {/* ARCA no informó la condición de IVA y el vendedor ya
                           no la elige: hay que completarla desde el pedido.
                           Solo en el cliente nuevo: de uno que ya existe, la

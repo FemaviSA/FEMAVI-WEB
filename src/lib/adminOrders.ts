@@ -5,14 +5,17 @@ import type { OrderCreated, OrderInput } from './orders';
 // Ingresado, facturado y entregado se sacaron el 01/10/2026: no se usan, y la
 // base ya no los acepta. "A confirmar" se agregó el 27/10/2026: el pedido está
 // bien cargado pero falta que el cliente lo confirme, así que todavía no le
-// suma a la facturación del vendedor.
-export const ESTADOS = ['recibido', 'a_confirmar', 'aprobado', 'rechazado'] as const;
+// suma a la facturación del vendedor. "Diferido" se agregó el 10/12/2026: el
+// pedido es para mandar más adelante; administración lo pasa a mano con la
+// fecha en que sale, y recién al aprobarlo ese día suma y se le pone ciclo.
+export const ESTADOS = ['recibido', 'a_confirmar', 'diferido', 'aprobado', 'rechazado'] as const;
 export type Estado = (typeof ESTADOS)[number];
 export type { Proyecto };
 
 export const ETIQUETA_ESTADO: Record<Estado, string> = {
   recibido: 'Recibido',
   a_confirmar: 'A confirmar',
+  diferido: 'Diferido',
   aprobado: 'Aprobado',
   rechazado: 'Rechazado',
 };
@@ -21,6 +24,7 @@ export const ETIQUETA_ESTADO: Record<Estado, string> = {
 export const SIGUIENTE: Partial<Record<Estado, { estado: Estado; accion: string }>> = {
   recibido: { estado: 'aprobado', accion: 'Aprobar' },
   a_confirmar: { estado: 'aprobado', accion: 'El cliente confirmó: aprobar' },
+  diferido: { estado: 'aprobado', accion: 'Sale ahora: aprobar' },
 };
 
 export interface ItemPedido {
@@ -73,6 +77,10 @@ export interface Pedido {
   updated_at?: string | null;
   /** Cuándo salió el mail de aprobado a ventas@. */
   aprobado_notificado_at?: string | null;
+  /** Diferido: el día en que sale (AAAA-MM-DD). Lo carga administración. */
+  diferido_para?: string | null;
+  /** Cuándo salió el aviso "DIFERIDO, no enviar" a ventas@. */
+  diferido_notificado_at?: string | null;
 }
 
 export interface Vendedor {
@@ -142,6 +150,69 @@ export async function volverAConfirmar(id: number): Promise<void> {
     .select('id');
   if (error) throw new Error(error.message);
   if (!data?.length) throw new Error('El pedido ya no está aprobado. Actualizá la página.');
+}
+
+/**
+ * Pasa un pedido a diferido, con el día en que sale. Sirve desde recibido, a
+ * confirmar o aprobado. El ciclo se borra: un diferido no es venta todavía, y
+ * a qué ciclo pertenece se decide al aprobarlo el día que sale. Se marca como
+ * tocado (updated_at) para que, si ventas@ ya tenía la planilla, al aprobarlo
+ * de nuevo les vuelva a llegar.
+ */
+export async function diferir(id: number, desde: Estado, fecha: string): Promise<void> {
+  const { data, error } = await supabase
+    .from('orders')
+    .update({
+      status: 'diferido', diferido_para: fecha, sales_cycle: null,
+      rejection_reason: null, updated_at: new Date().toISOString(),
+    })
+    .eq('id', id).eq('status', desde)
+    .select('id');
+  if (error) throw new Error(error.message);
+  if (!data?.length) throw new Error('El pedido cambió de estado mientras tanto. Actualizá la página.');
+}
+
+/** Corre la fecha de un diferido (el cliente la movió). */
+export async function cambiarFechaDiferido(id: number, fecha: string): Promise<void> {
+  const { data, error } = await supabase
+    .from('orders').update({ diferido_para: fecha })
+    .eq('id', id).eq('status', 'diferido')
+    .select('id');
+  if (error) throw new Error(error.message);
+  if (!data?.length) throw new Error('El pedido ya no está diferido. Actualizá la página.');
+}
+
+/**
+ * Lo que escribió el vendedor en "fecha de envío" es texto libre. Si se
+ * entiende como un día (15/1, 15/01/27, 2027-01-15), se propone esa fecha al
+ * diferir; si no, el campo arranca vacío y la carga administración.
+ */
+export function fechaDeTexto(texto: string | null | undefined): string {
+  const t = (texto ?? '').trim();
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = t.match(/(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?/);
+  if (!m) return '';
+  const dia = Number(m[1]), mes = Number(m[2]);
+  if (dia < 1 || dia > 31 || mes < 1 || mes > 12) return '';
+  const hoy = new Date();
+  let anio = m[3] ? Number(m[3].length === 2 ? '20' + m[3] : m[3]) : hoy.getFullYear();
+  // Sin año: si el día ya pasó este año, es el año que viene.
+  if (!m[3] && new Date(anio, mes - 1, dia) < new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate())) anio++;
+  return `${anio}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+}
+
+/** Cuántos días faltan para un día AAAA-MM-DD, contado en hora argentina. Negativo si ya pasó. */
+export function diasHasta(fecha: string): number {
+  const hoy = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Argentina/Buenos_Aires' });
+  const [a, b] = [hoy, fecha].map(d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)));
+  return Math.round((b - a) / 86400000);
+}
+
+/** Un día AAAA-MM-DD como "vie 15/01/27", sin pasar por zonas horarias. */
+export function fmtDia(fecha: string): string {
+  const d = new Date(Date.UTC(+fecha.slice(0, 4), +fecha.slice(5, 7) - 1, +fecha.slice(8, 10)));
+  return d.toLocaleDateString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit', timeZone: 'UTC' });
 }
 
 /** Datos que completa administración: ciclo de ventas y número del cliente nuevo. */

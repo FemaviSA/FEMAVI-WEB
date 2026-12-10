@@ -162,6 +162,32 @@ export default function MisVentas({ token, proyecto, esGerente = false, onPaseVe
             Ventas de {NOMBRE_PROYECTO[proyecto]}. No incluye pedidos rechazados. El volumen suma litros y kilos juntos.
           </p>
 
+          {/* Diferidos: se mandan más adelante. No suman hasta que se aprueban. */}
+          {!!datos.diferidos?.length && (
+            <div className="rounded-xl bg-orange-50 border border-orange-200 mb-4 overflow-hidden">
+              <div className="px-4 py-2.5 text-sm font-bold text-orange-900">
+                Diferidos ({datos.diferidos.length})
+                <span className="block text-xs font-normal text-orange-800">
+                  Se mandan más adelante. Te suman a la facturación y al ciclo recién cuando se aprueben.
+                </span>
+              </div>
+              <ul>
+                {datos.diferidos.map((p, i) => (
+                  <li key={i} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 border-t border-orange-100 bg-white/60">
+                    <span className="font-bold text-slate-900 w-16">{p.numero ?? '—'}</span>
+                    <span className="flex-1 min-w-[140px] text-sm text-slate-800">
+                      {p.cliente ?? '—'} {p.cuenta && <span className="text-xs text-slate-400 font-semibold ml-1">{p.cuenta}</span>}
+                    </span>
+                    <span className="text-xs font-bold text-orange-800 bg-orange-100 rounded px-2 py-0.5 whitespace-nowrap">
+                      Diferido · sale el {p.sale.slice(8, 10)}/{p.sale.slice(5, 7)}
+                    </span>
+                    <span className="text-sm font-semibold text-slate-500">{pesos.format(Number(p.total) || 0)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="rounded-xl bg-white border border-slate-200 overflow-hidden">
             {datos.pedidos.length === 0 ? (
               <div className="p-8 text-center text-sm text-slate-500">No hay ventas aprobadas en este período.</div>

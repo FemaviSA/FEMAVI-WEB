@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { X, Loader2, Check, Ban, History, ShieldCheck, Pencil, PhoneCall, Printer } from 'lucide-react';
+import { X, Loader2, Check, Ban, History, ShieldCheck, Pencil, PhoneCall, Printer, CalendarClock } from 'lucide-react';
 import ControlesPedido from '../../components/ControlesPedido';
 import ConsultaArca from '../../components/ConsultaArca';
 import {
   type Pedido, type CambioEstado, type Estado, ETIQUETA_ESTADO, SIGUIENTE,
   cambiarEstado, volverAConfirmar, completarDatos, historialDe, volumenDe, fmtNum, fmtPesos,
+  diferir, cambiarFechaDiferido, fechaDeTexto, diasHasta, fmtDia,
 } from '../../lib/adminOrders';
 import { sendOrderNotification, CONDICIONES_IVA } from '../../lib/orders';
 
@@ -15,6 +16,7 @@ const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio',
 const COLOR_ESTADO: Record<Estado, string> = {
   recibido: 'bg-amber-50 text-amber-700 ring-amber-200',
   a_confirmar: 'bg-violet-50 text-violet-700 ring-violet-200',
+  diferido: 'bg-orange-50 text-orange-700 ring-orange-200',
   aprobado: 'bg-sky-50 text-sky-700 ring-sky-200',
   rechazado: 'bg-red-50 text-red-700 ring-red-200',
 };
@@ -53,6 +55,12 @@ export default function PedidoDetalle({
   const [motivo, setMotivo] = useState('');
   const [ciclo, setCiclo] = useState(pedido.sales_cycle ?? '');
   const [nroCliente, setNroCliente] = useState(pedido.client_code ?? '');
+  // Diferir: se elige a mano el día en que sale. Si el vendedor escribió una
+  // fecha que se entiende en "fecha de envío", arranca puesta.
+  const [difiriendo, setDifiriendo] = useState(false);
+  const [fechaDif, setFechaDif] = useState(() => fechaDeTexto(pedido.ship_date));
+  const [nuevaFecha, setNuevaFecha] = useState(pedido.diferido_para ?? '');
+  useEffect(() => { setNuevaFecha(pedido.diferido_para ?? ''); }, [pedido.diferido_para]);
 
   useEffect(() => {
     historialDe(pedido.id).then(setHistorial).catch(() => setHistorial([]));
@@ -60,8 +68,11 @@ export default function PedidoDetalle({
 
   const v = volumenDe(pedido.items);
   const siguiente = SIGUIENTE[pedido.status];
-  /** Todavía no está aprobado: recibido o esperando al cliente. */
-  const sinAprobar = pedido.status === 'recibido' || pedido.status === 'a_confirmar';
+  /** Todavía no está aprobado: recibido, esperando al cliente o diferido. */
+  const sinAprobar = pedido.status === 'recibido' || pedido.status === 'a_confirmar'
+    || pedido.status === 'diferido';
+  const puedeDiferir = pedido.status === 'recibido' || pedido.status === 'a_confirmar'
+    || pedido.status === 'aprobado';
   /**
    * El pedido se editó después de que la planilla saliera a ventas@: lo que
    * tienen en la mano quedó viejo y hay que mandarles la corregida.
@@ -215,6 +226,34 @@ export default function PedidoDetalle({
             </div>
           )}
 
+          {/* Diferido: cuándo sale, y se puede correr si el cliente la mueve */}
+          {pedido.status === 'diferido' && pedido.diferido_para && (() => {
+            const dias = diasHasta(pedido.diferido_para);
+            const tono = dias <= 0 ? 'bg-red-50 border-red-200 text-red-900'
+              : dias <= 7 ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : 'bg-orange-50 border-orange-200 text-orange-900';
+            return (
+              <div className={`rounded-lg border px-4 py-3 text-sm ${tono}`}>
+                <strong>Diferido: sale el {fmtDia(pedido.diferido_para)}</strong>
+                {' · '}{dias === 0 ? 'es hoy' : dias < 0 ? `se pasó hace ${-dias} día${dias === -1 ? '' : 's'}` : `faltan ${dias} día${dias === 1 ? '' : 's'}`}.
+                <span className="block text-xs mt-1 opacity-80">
+                  No le suma al vendedor ni tiene ciclo hasta que se apruebe. El día que sale, elegí el ciclo abajo y aprobalo.
+                </span>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <input type="date" value={nuevaFecha} onChange={e => setNuevaFecha(e.target.value)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-800" />
+                  {nuevaFecha && nuevaFecha !== pedido.diferido_para && (
+                    <button disabled={trabajando}
+                      onClick={() => hacer(() => cambiarFechaDiferido(pedido.id, nuevaFecha))}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-sm font-semibold disabled:opacity-50">
+                      <Check className="w-4 h-4" /> Cambiar la fecha
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Controles: lo que hay que mirar antes de aprobar */}
           {sinAprobar && (
             <section className="rounded-xl border border-slate-200 p-4">
@@ -239,7 +278,46 @@ export default function PedidoDetalle({
           {/* Acciones */}
           {pedido.status !== 'rechazado' && (
             <section className="rounded-xl border border-slate-200 p-4">
-              {!rechazando ? (
+              {difiriendo ? (
+                <div className="space-y-3">
+                  <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                    ¿Qué día sale?
+                  </label>
+                  {/* Lo que escribió el vendedor, para leer la fecha de ahí. */}
+                  {(pedido.ship_date || pedido.notes) && (
+                    <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-600 space-y-1">
+                      {pedido.ship_date && <div><strong>Fecha de envío del vendedor:</strong> {pedido.ship_date}</div>}
+                      {pedido.notes && <div><strong>Observaciones:</strong> {pedido.notes}</div>}
+                    </div>
+                  )}
+                  <input type="date" autoFocus value={fechaDif} onChange={e => setFechaDif(e.target.value)}
+                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                  <p className="text-xs text-slate-500">
+                    Deja de sumarle al vendedor y se le borra el ciclo: se elige al aprobarlo el día que sale.
+                    {pedido.status === 'aprobado' && pedido.aprobado_notificado_at
+                      && ' Ventas ya tiene la planilla: le llega un mail de que no lo manden hasta esa fecha.'}
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      disabled={trabajando || !fechaDif}
+                      onClick={() => hacer(async () => {
+                        const avisar = pedido.status === 'aprobado' && !!pedido.aprobado_notificado_at;
+                        await diferir(pedido.id, pedido.status, fechaDif);
+                        setDifiriendo(false);
+                        if (avisar && !(await sendOrderNotification(pedido.id, 'diferido'))) {
+                          setError('Quedó diferido, pero no salió el mail a ventas@. Avisales a mano que no lo manden.');
+                        }
+                      })}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-orange-600 text-white text-sm font-semibold hover:bg-orange-700 disabled:opacity-50"
+                    >
+                      {trabajando ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarClock className="w-4 h-4" />}
+                      Diferir
+                    </button>
+                    <button onClick={() => setDifiriendo(false)}
+                      className="px-4 py-2 rounded-lg text-sm text-slate-600 hover:bg-slate-100">Cancelar</button>
+                  </div>
+                </div>
+              ) : !rechazando ? (
                 <div className="flex flex-wrap gap-2">
                   {siguiente && (
                     <button
@@ -327,6 +405,17 @@ export default function PedidoDetalle({
                       className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50"
                     >
                       <Printer className="w-4 h-4" /> Mandarme la planilla de nuevo
+                    </button>
+                  )}
+                  {/* Es para mandar más adelante: queda en su solapa, ordenado por fecha. */}
+                  {puedeDiferir && (
+                    <button
+                      disabled={trabajando}
+                      onClick={() => setDifiriendo(true)}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-orange-300 bg-orange-50 text-orange-800 text-sm font-semibold hover:bg-orange-100 disabled:opacity-50"
+                    >
+                      <CalendarClock className="w-4 h-4" />
+                      {pedido.status === 'recibido' ? 'Diferir' : 'Enviar a diferido'}
                     </button>
                   )}
                   {faltaCiclo && (

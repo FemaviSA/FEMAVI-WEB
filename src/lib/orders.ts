@@ -183,9 +183,10 @@ export async function sendOrderNotification(
    * Excel para imprimir y llamar al cliente; se puede volver a pedir cuando
    * hace falta otra copia. "aprobado": va con el Excel a ventas@, para
    * imprimir y cargar en el sistema viejo, y a santiago@, que lo revisa una
-   * segunda vez antes de que se facture.
+   * segunda vez antes de que se facture. "diferido": un aprobado que se pasó
+   * a diferido; a ventas@ le llega un aviso corto de no enviarlo todavía.
    */
-  tipo: 'ingreso' | 'a_confirmar' | 'aprobado' = 'ingreso',
+  tipo: 'ingreso' | 'a_confirmar' | 'aprobado' | 'diferido' = 'ingreso',
   /**
    * Reenvío de un pedido aprobado que se editó después de que saliera el mail:
    * ventas@ tiene una planilla vieja en la mano. Solo vale con "aprobado", y

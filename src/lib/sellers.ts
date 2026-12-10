@@ -137,6 +137,14 @@ export interface ResumenVentas {
     numero: string | null; fecha: string; cliente: string | null; cuenta: string | null;
     total: number | null;
   }[];
+  /**
+   * Sus pedidos diferidos: para mandar más adelante. No suman a la
+   * facturación ni tienen ciclo hasta que administración los aprueba.
+   */
+  diferidos?: {
+    numero: string | null; fecha: string; cliente: string | null; cuenta: string | null;
+    total: number | null; sale: string;
+  }[];
 }
 
 export class PaseVencidoError extends Error {

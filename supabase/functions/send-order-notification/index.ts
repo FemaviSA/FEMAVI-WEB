@@ -64,12 +64,18 @@ Deno.serve(async (req: Request) => {
     //  * "aprobado": va a ventas@ con la planilla, para imprimir y cargar en
     //    el sistema viejo, y a santiago@, que lo revisa una segunda vez antes
     //    de que se facture. ventas@ ya no recibe los pedidos al cargarse.
+    //  * "diferido" (10/12/2026): un pedido que ya estaba aprobado se pasó a
+    //    diferido. ventas@ ya tiene la planilla, así que le llega un aviso
+    //    corto, sin adjunto: no enviarlo hasta la fecha. Cuando sale, se
+    //    aprueba de nuevo y la planilla les llega otra vez.
     const aprobado = tipo === "aprobado";
     const aConfirmar = tipo === "a_confirmar";
+    const diferido = tipo === "diferido";
     // Cada mail tiene su marca. Las de ingreso y aprobado se usan una sola vez;
     // la de "a confirmar" se puede repetir, porque el papel se pierde.
     const marca = aprobado ? "aprobado_notificado_at"
       : aConfirmar ? "confirmar_notificado_at"
+      : diferido ? "diferido_notificado_at"
       : "notified_at";
 
     // El mail se arma con lo que quedó guardado, no con lo que mandó el
@@ -123,6 +129,14 @@ Deno.serve(async (req: Request) => {
         .eq("status", "a_confirmar")
         .or("confirmar_notificado_at.is.null,confirmar_notificado_at.lt." +
             new Date(Date.now() - 2 * 60 * 1000).toISOString());
+    } else if (diferido) {
+      // Solo si está diferido y ventas@ ya había recibido la planilla de
+      // aprobado: si nunca la recibió, no hay nada que avisarle.
+      reclamo = reclamo
+        .eq("status", "diferido")
+        .not("aprobado_notificado_at", "is", null)
+        .or("diferido_notificado_at.is.null,diferido_notificado_at.lt." +
+            new Date(Date.now() - 2 * 60 * 1000).toISOString());
     } else {
       reclamo = reclamo.is(marca, null);
       reclamo = aprobado
@@ -148,7 +162,7 @@ Deno.serve(async (req: Request) => {
       : ["santiago@femavi.com.ar"];
     const destinatarios = prueba === true
       ? ["santiago@femavi.com.ar"]
-      : aprobado
+      : aprobado || diferido
         ? ["ventas@femavi.com.ar", "santiago@femavi.com.ar"]
         : revisan;
 
@@ -178,6 +192,61 @@ Deno.serve(async (req: Request) => {
     const items: OrderItem[] = Array.isArray(o.items) ? o.items : [];
     const creado = new Date(o.created_at);
     const fecha = creado.toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" });
+    // La fecha en que sale un diferido es un día, sin hora: se escribe tal
+    // cual, sin pasarla por zonas horarias que la corran un día.
+    const fechaDiferido: string | null = o.diferido_para
+      ? String(o.diferido_para).slice(0, 10).split("-").reverse().join("/")
+      : null;
+    // En la planilla manda la fecha que decidió administración; si no hay,
+    // la que escribió el vendedor.
+    const fechaEnvio = fechaDiferido ?? o.ship_date;
+    // Un reenvío de aprobado es "ya sale" (y no "se editó") cuando el aviso
+    // de diferido salió después de la planilla anterior: ventas@ la tenía en
+    // espera y ahora tiene que mandarla.
+    const vieneDeDiferido = reenvioAprobado && !!anterior && !!o.diferido_notificado_at &&
+      new Date(o.diferido_notificado_at).getTime() > new Date(anterior).getTime();
+
+    // ===================== AVISO DE DIFERIDO =====================
+    // Corto y sin planilla: lo único que tiene que saber ventas@ es que no lo
+    // mande todavía.
+    if (diferido) {
+      const htmlDif =
+        '<div style="font-family:Arial,sans-serif;max-width:620px;margin:0 auto">' +
+        '<div style="background:#b45309;padding:16px 24px;border-radius:8px 8px 0 0">' +
+        `<h2 style="color:#fff;margin:0;font-size:19px">DIFERIDO · Pedido N° ${esc(dato(o.order_number))} · Cuenta ${esc(dato(o.account))}</h2>` +
+        `<p style="color:rgba(255,255,255,.85);margin:4px 0 0;font-size:13px">${esc(nombreProyecto)} · ${esc(vendedor)} · ${fecha}</p>` +
+        "</div>" +
+        '<div style="border:1px solid #e2e8ee;border-top:none;padding:20px 24px;border-radius:0 0 8px 8px;font-size:14px;color:#1a2b3c">' +
+        `<p style="margin:0 0 12px"><strong>No enviar este pedido hasta el ${esc(fechaDiferido ?? "—")}.</strong></p>` +
+        `<p style="margin:0 0 12px">Cliente: <strong>${esc(dato(o.company))}</strong>${o.client_code ? " (N° " + esc(o.client_code) + ")" : ""}</p>` +
+        '<p style="margin:0;color:#555">La planilla que ya recibieron queda en espera. Cuando llegue la fecha se aprueba de nuevo y les llega otra vez.</p>' +
+        "</div></div>";
+      const RESEND_KEY = Deno.env.get("RESEND_API_KEY");
+      if (!RESEND_KEY) throw new Error("RESEND_API_KEY no configurada");
+      const resDif = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + RESEND_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          from: "FEMAVI Pedidos <pedidos@femavi.com.ar>",
+          to: destinatarios,
+          subject: (prueba === true ? "[PRUEBA] " : "") + (esFemway ? "[FemWay] " : "") +
+            "DIFERIDO · no enviar hasta el " + (fechaDiferido ?? "—") + " · Pedido " + dato(o.order_number) +
+            " · " + dato(o.company),
+          html: htmlDif,
+        }),
+      });
+      if (!resDif.ok) {
+        const err = await resDif.text();
+        console.error("Resend error:", resDif.status, err);
+        await supabase.from("orders").update({ diferido_notificado_at: null }).eq("id", order_id);
+        return new Response(JSON.stringify({ error: err }), {
+          status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true, order_number: o.order_number }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     // ===================== PLANILLA =====================
     const wb = new ExcelJS.Workbook();
@@ -280,7 +349,7 @@ Deno.serve(async (req: Request) => {
     const cabecera: [string, unknown, string, unknown][] = [
       ["FECHA", fecha, "VENDEDOR", vendedor],
       ["N° CLIENTE", o.is_new_client ? "CLIENTE NUEVO" : o.client_code, "CICLO DE VENTAS", o.sales_cycle],
-      ["N° O/COMPRA", o.purchase_order, "FECHA DE ENVÍO", o.ship_date],
+      ["N° O/COMPRA", o.purchase_order, "FECHA DE ENVÍO", fechaEnvio],
     ];
     for (const [e1, v1, e2, v2] of cabecera) {
       ws.getRow(r).height = 17;
@@ -463,13 +532,17 @@ Deno.serve(async (req: Request) => {
     const html =
       '<div style="font-family:Arial,sans-serif;max-width:680px;margin:0 auto">' +
       '<div style="background:#1B3A6B;padding:18px 26px;border-radius:8px 8px 0 0">' +
-      `<h2 style="color:#fff;margin:0;font-size:19px">${reenvioAprobado ? "ACTUALIZADO · " : ""}${aprobado ? "APROBADO · " : aConfirmar ? "A CONFIRMAR · " : ""}Pedido N° ${esc(dato(o.order_number))} · Cuenta ${esc(dato(o.account))}</h2>` +
+      `<h2 style="color:#fff;margin:0;font-size:19px">${reenvioAprobado ? (vieneDeDiferido ? "SALE (era diferido) · " : "ACTUALIZADO · ") : ""}${aprobado ? "APROBADO · " : aConfirmar ? "A CONFIRMAR · " : ""}Pedido N° ${esc(dato(o.order_number))} · Cuenta ${esc(dato(o.account))}</h2>` +
       `<p style="color:rgba(255,255,255,.75);margin:4px 0 0;font-size:13px">${esc(nombreProyecto)} · ${esc(vendedor)} · ${fecha}</p>` +
       "</div>" +
       '<div style="border:1px solid #e2e8ee;border-top:none;padding:20px 26px;border-radius:0 0 8px 8px">' +
 
       (reenvioAprobado
-        ? '<div style="padding:10px 14px;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;font-size:13px;margin-bottom:6px"><strong>Este pedido se editó después del mail anterior.</strong> Vale esta planilla; tirá la que habías impreso.</div>'
+        ? (vieneDeDiferido
+          // Venía de diferido: la planilla que tienen es la misma que quedó
+          // en espera, y ahora sí sale.
+          ? `<div style="padding:10px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;font-size:13px;margin-bottom:6px"><strong>Este pedido estaba diferido y ya sale${fechaDiferido ? " (fecha de envío " + esc(fechaDiferido) + ")" : ""}.</strong> Vale esta planilla.</div>`
+          : '<div style="padding:10px 14px;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;font-size:13px;margin-bottom:6px"><strong>Este pedido se editó después del mail anterior.</strong> Vale esta planilla; tirá la que habías impreso.</div>')
         : "") +
 
       (aprobado
@@ -493,7 +566,7 @@ Deno.serve(async (req: Request) => {
         ["Dirección", o.delivery_address], ["Ciudad y provincia", o.ship_city],
         ["WhatsApp", o.ship_phone], ["A cargo de", o.ship_contact],
         ["Transporte", o.carrier], ["Zona", o.zone],
-        ["N° de orden de compra", o.purchase_order], ["Fecha de envío", o.ship_date],
+        ["N° de orden de compra", o.purchase_order], ["Fecha de envío", fechaEnvio],
       ]) +
 
       '<h3 style="color:#1B3A6B;margin:22px 0 8px;font-size:14px">Productos</h3>' +
@@ -523,7 +596,7 @@ Deno.serve(async (req: Request) => {
     if (!RESEND_API_KEY) throw new Error("RESEND_API_KEY no configurada");
 
     const asunto = (prueba === true ? "[PRUEBA] " : "") + (esFemway ? "[FemWay] " : "") +
-      (reenvioAprobado ? "ACTUALIZADO · " : "") +
+      (reenvioAprobado ? (vieneDeDiferido ? "SALE (era diferido) · " : "ACTUALIZADO · ") : "") +
       (aprobado ? "APROBADO · " : aConfirmar ? "A CONFIRMAR · " : "Para revisar · ") +
       "Pedido " + dato(o.order_number) + " · " + dato(o.account) +
       " · " + vendedor + " · " + dato(o.company);

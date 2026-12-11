@@ -110,11 +110,18 @@ export default function PedidoDetalle({
   // cargan a mano y hay que decir a cuál pertenece el pedido. FemWay se mide por
   // mes calendario y no necesita nada.
   const usaCiclos = pedido.proyecto === 'femavi';
-  // Los doce meses del año del pedido: el ciclo de FEMAVI es un mes, y cuál le
-  // toca lo decide administración porque el corte va variando.
+  // Del mes del pedido a diciembre del año siguiente: el ciclo de FEMAVI es un
+  // mes y va adelante del almanaque, así que en diciembre ya hace falta enero y
+  // febrero del año que viene; los meses anteriores al pedido no se usan.
+  // Cuál le toca lo decide administración porque el corte va variando.
   const mesesDelPedido = useMemo(() => {
-    const anio = new Date(pedido.created_at).getFullYear();
-    return MESES.map(m => m + ' ' + anio);
+    const fecha = new Date(pedido.created_at);
+    const anio = fecha.getFullYear();
+    const meses: string[] = [];
+    for (let i = fecha.getMonth(); i < 24; i++) {
+      meses.push(MESES[i % 12] + ' ' + (anio + Math.floor(i / 12)));
+    }
+    return meses;
   }, [pedido.created_at]);
   const faltaCiclo = usaCiclos && !!siguiente && !ciclo.trim();
 

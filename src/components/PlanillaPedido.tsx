@@ -571,11 +571,21 @@ export default function PlanillaPedido({
       // Multiplicado por la cantidad negativa, el importe queda en negativo y
       // resta del total. Si se escribe (o se cambia) el producto de una
       // bonificación, el precio sale del renglón de ese producto.
+      // Un renglón reusado que pasa a bonificación pierde el envase que tenía:
+      // la bonificación no es un envase más que salga del depósito.
+      if (campo === 'quantity' && valor.trimStart().startsWith('-')
+        && !rs[i].quantity.trimStart().startsWith('-')) {
+        siguiente[i] = { ...siguiente[i], presentation: '' };
+      }
       const actual = siguiente[i];
       const esBonif = actual.quantity.trimStart().startsWith('-');
       if (esBonif && (campo === 'quantity' || campo === 'product')) {
         const origen = bonificadoDe(siguiente, i, actual.product);
-        const precioLibre = !actual.unitPrice.trim() || actual.precioAuto;
+        // Un precio 0 no bonifica nada: es el que quedó al reusar un renglón de
+        // un producto sin cargo (pasó con el LIMPIAVIDRIOS del 218470), no uno
+        // que alguien eligió. Se reemplaza igual que si estuviera vacío.
+        const precioLibre = !actual.unitPrice.trim() || actual.precioAuto
+          || (parseFloat(actual.unitPrice.replace(',', '.')) || 0) === 0;
         if (origen) {
           // El envase queda vacío a propósito: la bonificación descuenta sobre
           // lo comprado, no es un envase más que salga del depósito.
@@ -721,6 +731,14 @@ export default function PlanillaPedido({
     }
 
     if (conProducto.length === 0) faltan.push('al menos un producto');
+
+    // Una bonificación a $0 no descuenta nada: casi seguro el precio quedó de
+    // otro renglón. Se marca y no sale.
+    const bonifSinPrecio = renglones.filter(r => num(r.quantity) < 0 && r.product.trim() && num(r.unitPrice) === 0);
+    if (bonifSinPrecio.length) {
+      setRenglonesMal(ms => [...ms, ...bonifSinPrecio.map(r => r.id)]);
+      faltan.push('el precio de la bonificación (está en 0 y no descuenta nada)');
+    }
 
     // Una bonificación mayor que lo comprado deja el pedido en negativo: sería
     // FEMAVI pagándole al cliente. Casi siempre es un signo de más o una

@@ -319,6 +319,26 @@ export async function buscarMiCliente(token: string, q: string): Promise<Cliente
   return (data ?? []) as ClienteSugerido[];
 }
 
+/**
+ * Lo que se sabe de un CUIT que ya está en el sistema. `propios` son clientes
+ * del vendedor con ese CUIT; `de_otro`, que además (o en cambio) es de un
+ * cliente de otro vendedor, sin decir cuál.
+ */
+export interface CuitExistente {
+  propios: { codigo: string; razon_social: string | null; localidad: string | null }[];
+  de_otro: boolean;
+}
+
+/**
+ * El vendedor tildó "cliente nuevo": ¿ese CUIT ya es de un cliente? null si no.
+ * Si la consulta falla no se traba la carga: el panel lo controla igual.
+ */
+export async function cuitYaExiste(token: string, cuit: string): Promise<CuitExistente | null> {
+  const { data, error } = await supabase.rpc('seller_cuit_ya_existe', { p_token: token, p_cuit: cuit });
+  if (error) throw errorDeVendedor(error);
+  return (data as CuitExistente) ?? null;
+}
+
 // ── Lo mismo para administración ──
 // Sin filtro de cartera: se cargan pedidos de cualquier cliente, y la base
 // devuelve además a qué vendedor está asignado para proponerlo.

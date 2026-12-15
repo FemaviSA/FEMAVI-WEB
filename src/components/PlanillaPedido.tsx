@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Plus, Trash2, Copy } from 'lucide-react';
 import { useProducts } from '../hooks/useProducts';
 import { sendOrderNotification, CONDICIONES_PAGO, CONDICIONES_IVA, type OrderCreated, type OrderInput } from '../lib/orders';
-import type { ClienteSugerido, DatosCliente } from '../lib/historial';
+import type { ClienteSugerido, CuitExistente, DatosCliente } from '../lib/historial';
 import type { PersonaArca } from '../lib/arca';
 
 // La planilla de pedido: la misma para el vendedor, que carga los suyos, y para
@@ -145,6 +145,11 @@ interface Props {
    * null. Sin esto no se revisa nada: es cosa de FemWay.
    */
   revisarCuit?: (cuit: string) => Promise<{ razon_social: string } | null>;
+  /**
+   * Con "cliente nuevo" tildado, revisa si el CUIT ya es de un cliente del
+   * sistema. Sin esto no se revisa: lo controla igual el panel al aprobar.
+   */
+  cuitYaExiste?: (cuit: string) => Promise<CuitExistente | null>;
   /** Un cartel arriba del formulario. */
   aviso?: React.ReactNode;
   /**
@@ -217,7 +222,7 @@ export interface PedidoInicial {
 
 export default function PlanillaPedido({
   casillasAgente, cliente, guardar, alGuardar,
-  validar, alFallar, alEncontrarCliente, alElegirSugerencia, revisarCuit, aviso, companeros = [],
+  validar, alFallar, alEncontrarCliente, alElegirSugerencia, revisarCuit, cuitYaExiste, aviso, companeros = [],
   inicial, textoBoton = 'Enviar pedido', avisar = true, consultarArca, ivaSoloDeArca = false, zonaDe,
 }: Props) {
   const { products } = useProducts();
@@ -384,6 +389,38 @@ export default function PlanillaPedido({
     return () => { vigente = false; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [f.cuit, revisarCuit]);
+
+  // --- Cliente "nuevo" que ya existe ---------------------------------------
+  // Tildó cliente nuevo y el CUIT ya es de un cliente del sistema (Cataldi,
+  // 14/12/2026: entró como nuevo y era el 18707). Si es suyo se le ofrece usar
+  // ese código; si es de otro vendedor, solo se le dice que ya existe.
+  const [yaExiste, setYaExiste] = useState<CuitExistente | null>(null);
+  // Lo vio y quiere mandarlo igual como nuevo: el primer "Enviar" lo frena, el
+  // segundo pasa. Vuelve a frenar si cambia el CUIT.
+  const [nuevoIgual, setNuevoIgual] = useState(false);
+
+  useEffect(() => {
+    setNuevoIgual(false);
+    if (!cuitYaExiste || !f.is_new_client || f.cuit.replace(/[^0-9]/g, '').length !== 11) {
+      setYaExiste(null);
+      return;
+    }
+    let vigente = true;
+    const t = setTimeout(() => {
+      cuitYaExiste(f.cuit)
+        .then(r => { if (vigente) setYaExiste(r); })
+        .catch(e => { if (vigente) { setYaExiste(null); alFallar?.(e); } });
+    }, 350);
+    return () => { vigente = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [f.cuit, f.is_new_client, cuitYaExiste]);
+
+  /** Usar el cliente que ya existe: se destilda "nuevo" y la ficha completa el resto. */
+  const usarClienteExistente = (codigo: string) => {
+    setYaExiste(null);
+    setError(null);
+    setF(p => ({ ...p, is_new_client: false, client_code: String(Number(codigo)) }));
+  };
 
   // --- Cliente nuevo: los datos fiscales salen de ARCA ----------------------
   // Con el CUIT se trae la razón social tal como figura (es la que se usa para
@@ -560,6 +597,17 @@ export default function PlanillaPedido({
     if (cuitOcupado) {
       setError(`Ese CUIT es de ${cuitOcupado.razon_social}, que es cliente de otro vendedor. `
         + 'Si te corresponde a vos, pedíselo a administración.');
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (f.is_new_client && yaExiste && !nuevoIgual) {
+      const [uno] = yaExiste.propios;
+      setError(uno
+        ? `Ese CUIT ya es tu cliente ${String(Number(uno.codigo))} (${uno.razon_social ?? 'sin nombre'}). `
+          + 'Usá ese código. Si de verdad es un cliente nuevo, volvé a apretar Enviar.'
+        : 'Ese CUIT ya es cliente de FEMAVI, de otro vendedor. Consultá con administración antes de cargarlo. '
+          + 'Si igual querés mandarlo, volvé a apretar Enviar.');
+      setNuevoIgual(true);
       window.scrollTo(0, 0);
       return;
     }
@@ -958,6 +1006,36 @@ export default function PlanillaPedido({
                   )}
                 </select>
               </Casilla>
+
+              {/* Tildó cliente nuevo, pero el CUIT ya es de un cliente. */}
+              {f.is_new_client && yaExiste && (
+                <div style={{
+                  ...celda, gridColumn: '1 / -1', background: '#fffbeb',
+                  color: '#92400e', fontSize: 13, lineHeight: 1.45,
+                }}>
+                  {yaExiste.propios.length > 0 ? (
+                    <>
+                      <b>Este CUIT ya es tu cliente: no es un cliente nuevo.</b>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                        {yaExiste.propios.map(c => (
+                          <button
+                            key={c.codigo} type="button" onClick={() => usarClienteExistente(c.codigo)}
+                            style={{
+                              padding: '7px 12px', borderRadius: 8, border: '1px solid #f59e0b',
+                              background: C.white, color: '#92400e', fontWeight: 700, fontSize: 13, cursor: 'pointer',
+                            }}
+                          >
+                            Usar el {String(Number(c.codigo))} · {c.razon_social ?? 'sin nombre'}
+                            {c.localidad ? ` · ${c.localidad}` : ''}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <b>Este CUIT ya es cliente de FEMAVI, de otro vendedor. Consultá con administración antes de cargarlo.</b>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* ---------- Entregar a ---------- */}

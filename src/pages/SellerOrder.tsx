@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { CheckCircle2, Loader2, Lock, LogOut } from 'lucide-react';
 import { createOrder, SesionVencidaError } from '../lib/orders';
 import { verifySellerPin, rememberedSeller, forgetSeller, perfilDeVendedor, companerosDe, PaseVencidoError, type Seller } from '../lib/sellers';
-import { buscarMiCliente, datosDeCliente } from '../lib/historial';
+import { buscarMiCliente, cuitYaExiste, datosDeCliente } from '../lib/historial';
 import { cuitDeOtroVendedor, zonaFemway } from '../lib/femway';
 import { consultarArca } from '../lib/arca';
 import { SEO, SITE_URL } from '../components/SEO';
@@ -202,6 +202,12 @@ export default function SellerOrder() {
     [token, proyecto],
   );
 
+  // Tildó "cliente nuevo" y el CUIT ya es de un cliente: en los dos proyectos.
+  const revisarCuitNuevo = useMemo(
+    () => (token ? (cuit: string) => cuitYaExiste(token, cuit) : undefined),
+    [token],
+  );
+
   // Cliente nuevo: con el CUIT, la planilla trae los datos fiscales de ARCA.
   const arcaDelVendedor = useMemo(
     () => (token ? (cuit: string) => consultarArca(cuit, undefined, token) : undefined),
@@ -350,6 +356,7 @@ export default function SellerOrder() {
             }
             cliente={fuentesCliente}
             revisarCuit={revisarCuit}
+            cuitYaExiste={revisarCuitNuevo}
             companeros={companeros}
             consultarArca={arcaDelVendedor}
             // El vendedor no elige la condición de IVA: la pone ARCA con el

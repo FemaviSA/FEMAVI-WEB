@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Loader2, XCircle } from 'lucide-react';
-import { controlesDePedido, fmtPesos, type ControlesPedido as Controles } from '../lib/adminOrders';
+import { completarDatos, controlesDePedido, fmtPesos, type ControlesPedido as Controles } from '../lib/adminOrders';
 import { NOMBRE_PROYECTO } from '../lib/proyectos';
 
 // Lo que hay que mirar antes de aprobar un pedido. Son avisos: la decisión
@@ -34,10 +34,18 @@ function Fila({ tono, icono, titulo, children }: {
   );
 }
 
-export default function ControlesPedido({ orderId, recargar }: { orderId: number; recargar: unknown }) {
+export default function ControlesPedido({ orderId, recargar, alCorregir }: {
+  orderId: number;
+  recargar: unknown;
+  /** Se le corrigió el cliente al pedido desde acá: hay que volver a leerlo. */
+  alCorregir?: () => void;
+}) {
   const [c, setC] = useState<Controles | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [corrigiendo, setCorrigiendo] = useState<string | null>(null);
+  // Después de corregir, se vuelven a pedir los controles.
+  const [vuelta, setVuelta] = useState(0);
 
   useEffect(() => {
     let vigente = true;
@@ -47,7 +55,7 @@ export default function ControlesPedido({ orderId, recargar }: { orderId: number
       .catch(e => { if (vigente) setError((e as Error).message); })
       .finally(() => { if (vigente) setCargando(false); });
     return () => { vigente = false; };
-  }, [orderId, recargar]);
+  }, [orderId, recargar, vuelta]);
 
   if (cargando) {
     return (
@@ -63,9 +71,29 @@ export default function ControlesPedido({ orderId, recargar }: { orderId: number
   // también en FEMAVI— y repetirlo en cada pedido es ruido que tapa lo que sí
   // importa. Lo que no se calla nunca: que el cliente sea de otro vendedor.
   const otro = c.cliente_de_otro_vendedor;
-  const dup = (c.primera_vez || otro || c.pase_femway) ? c.duplicados_sistema : [];
-  const web = c.duplicados_web;
   const esFemway = c.pedido?.proyecto === 'femway';
+  // Vino marcado como cliente nuevo y el CUIT ya es de un cliente del sistema
+  // (Cataldi, 14/12/2026: entró como nuevo y era el 18707). Eso no se calla
+  // nunca, y se puede corregir desde acá. Solo en FEMAVI: los códigos de
+  // FemWay son otros, y ahí el duplicado ya sale en rojo.
+  const nuevoQueExiste = c.pedido.cliente_nuevo && !esFemway && c.duplicados_sistema.length > 0;
+  const dup = (c.primera_vez || otro || c.pase_femway || nuevoQueExiste) ? c.duplicados_sistema : [];
+  const web = c.duplicados_web;
+
+  const corregir = async (codigo: string) => {
+    setCorrigiendo(codigo);
+    setError(null);
+    try {
+      // Sin ceros: con ceros el pedido no aparece en la ficha del cliente.
+      await completarDatos(orderId, { client_code: String(Number(codigo)), is_new_client: false });
+      alCorregir?.();
+      setVuelta(v => v + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setCorrigiendo(null);
+    }
+  };
 
   // De quién es el cliente en el sistema viejo. Se dice siempre: si lo cargó un
   // vendedor y el cliente figura con otro, hay que mirarlo antes de aprobar.
@@ -91,11 +119,16 @@ export default function ControlesPedido({ orderId, recargar }: { orderId: number
       {/* Cliente que ya existe en el sistema viejo */}
       {dup.length > 0 && (
         <Fila
-          tono={c.duplicado_grave || otro ? (c.duplicado_grave ? 'mal' : 'aviso') : 'ok'}
-          icono={c.duplicado_grave || otro ? <AlertTriangle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
+          tono={c.duplicado_grave ? 'mal' : otro || nuevoQueExiste ? 'aviso' : 'ok'}
+          icono={c.duplicado_grave || otro || nuevoQueExiste ? <AlertTriangle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
           titulo={otro
             // Lo que hay que mirar: el cliente es de otro vendedor.
             ? `Ojo: este cliente figura con ${deQuien(otro)}, no con ${c.pedido.vendedor_nombre ?? 'el vendedor del pedido'}`
+              + (nuevoQueExiste ? ', y vino marcado como cliente nuevo' : '')
+            : nuevoQueExiste
+              ? (dup.length === 1
+                ? `Vino marcado como cliente nuevo, pero ya es el ${Number(dup[0].codigo)}`
+                : 'Vino marcado como cliente nuevo, pero ya está en el sistema')
             : c.pase_femway
               // Que esté en los dos lados es a propósito: alguien lo pasó a FemWay.
               ? `Pasado a FemWay el ${fecha(c.pase_femway.pasado_el)}: es el mismo cliente en los dos proyectos`
@@ -117,9 +150,23 @@ export default function ControlesPedido({ orderId, recargar }: { orderId: number
                   {d.compro_ultimo_anio ? ' (en el último año)' : ' (dormido)'}
                   {' '}· mismo CUIT
                 </span>
+                {nuevoQueExiste && (
+                  <button
+                    type="button" disabled={corrigiendo !== null} onClick={() => corregir(d.codigo)}
+                    className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-400 bg-white text-amber-900 font-semibold hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    {corrigiendo === d.codigo && <Loader2 className="w-3 h-3 animate-spin" />}
+                    Es el {Number(d.codigo)}: corregir el pedido
+                  </button>
+                )}
               </li>
             ))}
           </ul>
+          {nuevoQueExiste && (
+            <p className="text-xs opacity-80 mt-1.5">
+              Al corregirlo deja de ser cliente nuevo y queda con ese código, así aparece en su ficha.
+            </p>
+          )}
         </Fila>
       )}
 

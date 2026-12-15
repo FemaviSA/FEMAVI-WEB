@@ -55,6 +55,10 @@ export default function PedidoDetalle({
   const [motivo, setMotivo] = useState('');
   const [ciclo, setCiclo] = useState(pedido.sales_cycle ?? '');
   const [nroCliente, setNroCliente] = useState(pedido.client_code ?? '');
+  // Si el código cambia desde otro lado (los controles corrigen un "cliente
+  // nuevo" que ya existía), la casilla lo toma: si no, al aprobar se volvería
+  // a guardar el número viejo encima del corregido.
+  useEffect(() => { setNroCliente(pedido.client_code ?? ''); }, [pedido.client_code]);
   // Diferir: se elige a mano el día en que sale. Si el vendedor escribió una
   // fecha que se entiende en "fecha de envío", arranca puesta.
   const [difiriendo, setDifiriendo] = useState(false);
@@ -267,7 +271,7 @@ export default function PedidoDetalle({
               <h3 className="flex items-center gap-2 text-sm font-bold text-slate-700 mb-3">
                 <ShieldCheck className="w-4 h-4" /> Antes de aprobar
               </h3>
-              <ControlesPedido orderId={pedido.id} recargar={pedido.status} />
+              <ControlesPedido orderId={pedido.id} recargar={pedido.status} alCorregir={onCambio} />
               <div className="mt-3">
                 {/* La consulta sola es al recibirlo: en un pedido que ya está
                     esperando al cliente, ya se consultó. */}

@@ -218,7 +218,11 @@ export function fmtDia(fecha: string): string {
 /** Datos que completa administración: ciclo de ventas y número del cliente nuevo. */
 export async function completarDatos(
   id: number,
-  datos: { sales_cycle?: string | null; client_code?: string | null; tax_condition?: string | null },
+  datos: {
+    sales_cycle?: string | null; client_code?: string | null; tax_condition?: string | null;
+    /** Vino como cliente nuevo y ya existía: se corrige desde los controles. */
+    is_new_client?: boolean;
+  },
 ): Promise<void> {
   const { error } = await supabase.from('orders').update(datos).eq('id', id);
   if (error) throw new Error(error.message);

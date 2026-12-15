@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, Plus, Trash2, Copy } from 'lucide-react';
+import { Loader2, Plus, Trash2, Copy, Gift } from 'lucide-react';
 import { useProducts } from '../hooks/useProducts';
 import { sendOrderNotification, CONDICIONES_PAGO, CONDICIONES_IVA, type OrderCreated, type OrderInput } from '../lib/orders';
 import type { ClienteSugerido, CuitExistente, DatosCliente } from '../lib/historial';
@@ -90,6 +90,32 @@ interface Renglon {
   unitPrice: string;
   /** true si la cantidad salió del envase y no la tipeó el vendedor. */
   qtyAuto: boolean;
+  /**
+   * true si el precio lo copió la bonificación del producto bonificado. Si
+   * después se cambia el producto, se vuelve a copiar; lo tipeado no se pisa.
+   */
+  precioAuto?: boolean;
+}
+
+const mismoProducto = (a: string, b: string) =>
+  a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/**
+ * El renglón que bonifica el renglón i. Si ya dice qué producto, es el
+ * renglón comprado de ese producto, esté donde esté: al editar un pedido los
+ * renglones libres quedan abajo de todo, y "el de arriba" puede ser cualquier
+ * otro (pasó con el 218470: el -5 de TOP WASH tomaba el LIMPIAVIDRIOS a $0).
+ * Si no dice, el último producto comprado de más arriba.
+ */
+function bonificadoDe(rs: Renglon[], i: number, producto: string): Renglon | undefined {
+  const comprados = rs.filter((r, j) => j !== i && r.product.trim()
+    && (parseFloat(r.quantity.replace(',', '.')) || 0) >= 0);
+  if (producto.trim()) {
+    const iguales = comprados.filter(r => mismoProducto(r.product, producto));
+    const arriba = iguales.filter(r => rs.indexOf(r) < i);
+    return arriba[arriba.length - 1] ?? iguales[0];
+  }
+  return comprados.filter(r => rs.indexOf(r) < i).pop();
 }
 
 type CampoTexto = 'product' | 'presentation' | 'quantity' | 'unitPrice';
@@ -538,21 +564,30 @@ export default function PlanillaPedido({
         }
       }
       if (campo === 'quantity') siguiente[i] = { ...siguiente[i], qtyAuto: false };
+      if (campo === 'unitPrice') siguiente[i] = { ...siguiente[i], precioAuto: false };
 
-      // Bonificación: una cantidad en negativo descuenta parte de lo que se
-      // cargó más arriba, así que el renglón se completa solo con ese mismo
-      // producto, envase y precio. Multiplicado por la cantidad negativa, el
-      // importe queda en negativo y resta del total.
-      if (campo === 'quantity' && valor.trimStart().startsWith('-')) {
-        const arriba = [...siguiente.slice(0, i)].reverse().find(r => r.product.trim());
-        if (arriba) {
+      // Bonificación: una cantidad en negativo descuenta parte de lo comprado,
+      // así que el renglón se completa solo con ese mismo producto y precio.
+      // Multiplicado por la cantidad negativa, el importe queda en negativo y
+      // resta del total. Si se escribe (o se cambia) el producto de una
+      // bonificación, el precio sale del renglón de ese producto.
+      const actual = siguiente[i];
+      const esBonif = actual.quantity.trimStart().startsWith('-');
+      if (esBonif && (campo === 'quantity' || campo === 'product')) {
+        const origen = bonificadoDe(siguiente, i, actual.product);
+        const precioLibre = !actual.unitPrice.trim() || actual.precioAuto;
+        if (origen) {
           // El envase queda vacío a propósito: la bonificación descuenta sobre
-          // lo de arriba, no es un envase más que salga del depósito.
+          // lo comprado, no es un envase más que salga del depósito.
           siguiente[i] = {
-            ...siguiente[i],
-            product: siguiente[i].product.trim() || arriba.product,
-            unitPrice: siguiente[i].unitPrice.trim() || arriba.unitPrice,
+            ...actual,
+            product: actual.product.trim() || origen.product,
+            ...(precioLibre ? { unitPrice: origen.unitPrice, precioAuto: true } : {}),
           };
+        } else if (campo === 'product' && actual.precioAuto) {
+          // Escribió un producto que no está comprado: el precio copiado ya
+          // no corresponde.
+          siguiente[i] = { ...actual, unitPrice: '', precioAuto: false };
         }
       }
       return siguiente;
@@ -563,6 +598,39 @@ export default function PlanillaPedido({
     proximoId.current += 1;
     setRenglones(rs => [...rs, renglonVacio(proximoId.current)]);
   };
+
+  /**
+   * Agrega justo debajo de este renglón la bonificación de su producto, con el
+   * precio ya puesto: falta solo la cantidad. Sirve sobre todo al editar,
+   * cuando los renglones libres quedan lejos del producto.
+   */
+  const bonificarRenglon = (id: number) => {
+    proximoId.current += 1;
+    const nuevoId = proximoId.current;
+    setRenglones(rs => {
+      const i = rs.findIndex(r => r.id === id);
+      if (i < 0) return rs;
+      const bonif: Renglon = {
+        ...renglonVacio(nuevoId), product: rs[i].product, unitPrice: rs[i].unitPrice,
+        quantity: '-', precioAuto: true,
+      };
+      return [...rs.slice(0, i + 1), bonif, ...rs.slice(i + 1)];
+    });
+    // Que pueda escribir la cantidad sin buscar el renglón.
+    setEnfocar(nuevoId);
+  };
+  // Se enfoca cuando el renglón ya está dibujado: antes no existe el campo.
+  const [enfocar, setEnfocar] = useState<number | null>(null);
+  useEffect(() => {
+    if (enfocar === null) return;
+    const campoCantidad = document.getElementById(`cantidad-${enfocar}`) as HTMLInputElement | null;
+    if (campoCantidad) {
+      campoCantidad.focus();
+      // El cursor después del signo menos.
+      campoCantidad.setSelectionRange(campoCantidad.value.length, campoCantidad.value.length);
+    }
+    setEnfocar(null);
+  }, [enfocar, renglones]);
 
   const quitarRenglon = (id: number) =>
     setRenglones(rs => (rs.length === 1 ? [renglonVacio(id)] : rs.filter(r => r.id !== id)));
@@ -1093,7 +1161,7 @@ export default function PlanillaPedido({
                     <th style={thP}>Descripción de productos *</th>
                     <th style={{ ...thP, width: 115 }}>Precio unitario *</th>
                     <th style={{ ...thP, width: 120, textAlign: 'right' }}>Total</th>
-                    <th style={{ ...thP, width: 34, borderRight: BORDE }} />
+                    <th style={{ ...thP, width: 56, borderRight: BORDE }} />
                   </tr>
                 </thead>
                 <tbody>
@@ -1107,6 +1175,7 @@ export default function PlanillaPedido({
                       }>
                         <td style={tdP} data-etiqueta="Cantidad">
                           <input
+                            id={`cantidad-${r.id}`}
                             style={campo} inputMode="decimal" value={r.quantity}
                             onChange={e => setRenglon(r.id, 'quantity', limpiarCantidad(e.target.value))}
                           />
@@ -1145,7 +1214,21 @@ export default function PlanillaPedido({
                           )}
                           {totalDe(r) ? money.format(totalDe(r)) : '—'}
                         </td>
-                        <td style={{ ...tdP, borderRight: BORDE, textAlign: 'center' }}>
+                        <td style={{ ...tdP, borderRight: BORDE, textAlign: 'center', whiteSpace: 'nowrap' }}>
+                          {/* Bonificar este producto: solo en lo comprado, con precio. */}
+                          {r.product.trim() && r.unitPrice.trim() && num(r.quantity) > 0 && (
+                            <button
+                              type="button" onClick={() => bonificarRenglon(r.id)}
+                              title="Bonificar este producto: agrega la bonificación abajo"
+                              style={{
+                                width: 22, height: 22, borderRadius: 4, background: 'transparent',
+                                border: 'none', color: VERDE_BONIF, cursor: 'pointer',
+                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                              }}
+                            >
+                              <Gift style={{ width: 12, height: 12 }} />
+                            </button>
+                          )}
                           <button
                             type="button" onClick={() => quitarRenglon(r.id)} title="Limpiar renglón"
                             style={{

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, FileText, Loader2, Phone, Trash2, Upload, X,
+  AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, FileText, FolderSearch, Loader2, Phone, Trash2, Upload, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { AdminLayout } from '../../components/AdminLayout';
@@ -9,6 +9,14 @@ import {
   estadoFactura, guardarFactura, hoyAR, leerPdf, listarFacturas, proximoLlamado, saldo, sumarDias,
   type EstadoCuota, type Factura, type Lectura,
 } from '../../lib/cobranzas';
+import { carpetaRecordada, pdfsDeCarpeta, sePuedeLeerCarpeta } from '../../lib/carpetaLectura';
+
+// La carpeta de la PC con una subcarpeta por vendedor. Lo ya cobrado se mueve a
+// una carpeta "... Pagado": esa no se revisa.
+const CLAVE_CARPETA = 'cobranzas-femway';
+const esCarpetaDePagados = (nombre: string) => /pagad/i.test(nombre);
+
+type Carga = { carpeta: string; archivos: File[]; salteadas: string[] } | 'vacia';
 
 // Cobranzas de FemWay: un calendario con los vencimientos de las facturas
 // pendientes, las notas de cada llamado y los pagos. Las facturas entran
@@ -52,7 +60,29 @@ export default function Cobranzas() {
   const [vendedor, setVendedor] = useState('');
   const [verCobradas, setVerCobradas] = useState(false);
   const [abierta, setAbierta] = useState<number | null>(null);
-  const [cargando, setCargando] = useState(false);
+  const [carga, setCarga] = useState<Carga | null>(null);
+  const [revisando, setRevisando] = useState(false);
+  const [carpeta, setCarpeta] = useState<string | null>(null);
+  useEffect(() => {
+    let vigente = true;
+    if (sePuedeLeerCarpeta()) void carpetaRecordada(CLAVE_CARPETA).then(c => { if (vigente) setCarpeta(c); });
+    return () => { vigente = false; };
+  }, []);
+
+  const revisarCarpeta = async (otra = false) => {
+    setRevisando(true);
+    try {
+      const r = await pdfsDeCarpeta(CLAVE_CARPETA, esCarpetaDePagados, otra);
+      if ('cancelado' in r) return;
+      setCarpeta(r.carpeta);
+      if (r.archivos.length === 0) { toast.info(`No hay PDF en la carpeta ${r.carpeta}.`); return; }
+      setCarga(r);
+    } catch {
+      toast.error('No se pudo leer la carpeta.');
+    } finally {
+      setRevisando(false);
+    }
+  };
   const hoy = hoyAR();
 
   const recargar = useCallback(async () => {
@@ -114,12 +144,32 @@ export default function Cobranzas() {
     <AdminLayout
       crumbs={[{ label: 'Cobranzas FemWay' }]}
       actions={
-        <button
-          onClick={() => setCargando(true)}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800"
-        >
-          <Upload className="w-4 h-4" /> Cargar facturas
-        </button>
+        <>
+          {sePuedeLeerCarpeta() && (
+            <div className="flex flex-col items-end">
+              <button
+                onClick={() => void revisarCarpeta()}
+                disabled={revisando}
+                title={carpeta ? `Busca PDF nuevos en la carpeta ${carpeta} (no revisa la de pagados)` : 'Elegí la carpeta de cobranzas una vez y queda recordada'}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white ring-1 ring-slate-300 text-slate-800 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50"
+              >
+                {revisando ? <Loader2 className="w-4 h-4 animate-spin" /> : <FolderSearch className="w-4 h-4" />}
+                Revisar carpeta
+              </button>
+              {carpeta && (
+                <button onClick={() => void revisarCarpeta(true)} className="text-[10px] text-slate-400 hover:text-slate-700 mt-0.5">
+                  {carpeta} · cambiar
+                </button>
+              )}
+            </div>
+          )}
+          <button
+            onClick={() => setCarga('vacia')}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800"
+          >
+            <Upload className="w-4 h-4" /> Cargar facturas
+          </button>
+        </>
       }
     >
       {error && (
@@ -142,7 +192,7 @@ export default function Cobranzas() {
             <div className="rounded-xl border-2 border-dashed border-slate-300 bg-white p-10 text-center">
               <p className="text-slate-700 font-semibold mb-1">Todavía no hay facturas cargadas.</p>
               <p className="text-slate-500 text-sm mb-4">Cargá los PDF de las facturas pendientes y aparecen en el calendario.</p>
-              <button onClick={() => setCargando(true)} className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold">
+              <button onClick={() => setCarga('vacia')} className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold">
                 <Upload className="w-4 h-4" /> Cargar facturas
               </button>
             </div>
@@ -240,10 +290,11 @@ export default function Cobranzas() {
           alElegir={setAbierta}
         />
       )}
-      {cargando && (
+      {carga && (
         <CargaDeFacturas
+          iniciales={carga === 'vacia' ? null : carga}
           yaCargadas={new Set((facturas ?? []).map(f => `${f.tipo}|${f.letra}|${f.comprobante}`))}
-          alCerrar={() => setCargando(false)}
+          alCerrar={() => setCarga(null)}
           alGuardar={recargar}
         />
       )}
@@ -574,21 +625,26 @@ function Detalle({ factura: f, otras, hoy, alCerrar, alCambiar, alElegir }: {
 
 // ── Carga de PDF ──
 
-type Fila = Lectura & { estado: 'leyendo' | 'lista' | 'error' | 'repetida' | 'guardando' | 'guardada'; motivo?: string };
+type Fila = Lectura & {
+  estado: 'leyendo' | 'lista' | 'error' | 'repetida' | 'ya_cargada' | 'guardando' | 'guardada';
+  motivo?: string;
+};
 
-function CargaDeFacturas({ yaCargadas, alCerrar, alGuardar }: {
+const soloPdf = (archivos: FileList | File[]) =>
+  [...archivos].filter(a => /\.pdf$/i.test(a.name) || a.type === 'application/pdf');
+const leyendo = (a: File): Fila => ({ archivo: a, factura: null, error: null, estado: 'leyendo' });
+
+function CargaDeFacturas({ iniciales, yaCargadas, alCerrar, alGuardar }: {
+  /** Lo que trajo "Revisar carpeta". */
+  iniciales: { carpeta: string; archivos: File[]; salteadas: string[] } | null;
   yaCargadas: Set<string>; alCerrar: () => void; alGuardar: () => Promise<void>;
 }) {
-  const [filas, setFilas] = useState<Fila[]>([]);
+  const [filas, setFilas] = useState<Fila[]>(() => (iniciales ? soloPdf(iniciales.archivos).map(leyendo) : []));
   const [encima, setEncima] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
-  const agregar = async (archivos: FileList | File[]) => {
-    const pdfs = [...archivos].filter(a => /\.pdf$/i.test(a.name) || a.type === 'application/pdf');
-    if (pdfs.length === 0) return;
-    const nuevas: Fila[] = pdfs.map(a => ({ archivo: a, factura: null, error: null, estado: 'leyendo' }));
-    setFilas(prev => [...prev, ...nuevas]);
+  const leerTodos = async (pdfs: File[]) => {
     for (const a of pdfs) {
       const l = await leerPdf(a);
       setFilas(prev => {
@@ -599,7 +655,7 @@ function CargaDeFacturas({ yaCargadas, alCerrar, alGuardar }: {
           if (p.archivo !== a) return p;
           if (l.error) return { ...l, estado: 'error', motivo: l.error };
           if (l.factura!.tipo === 'nota_credito') return { ...l, estado: 'error', motivo: 'Es una nota de crédito: no se carga como factura.' };
-          if (yaCargadas.has(clave)) return { ...l, estado: 'repetida', motivo: 'Ya estaba cargada.' };
+          if (yaCargadas.has(clave)) return { ...l, estado: 'ya_cargada', motivo: 'Ya estaba cargada.' };
           if (repetidaEnLista) return { ...l, estado: 'repetida', motivo: 'Está dos veces en esta carga.' };
           return { ...l, estado: 'lista' };
         });
@@ -607,8 +663,28 @@ function CargaDeFacturas({ yaCargadas, alCerrar, alGuardar }: {
     }
   };
 
+  const agregar = (archivos: FileList | File[]) => {
+    const pdfs = soloPdf(archivos);
+    if (pdfs.length === 0) return;
+    setFilas(prev => [...prev, ...pdfs.map(leyendo)]);
+    void leerTodos(pdfs);
+  };
+
+  // Lo que trajo la carpeta se lee al abrir.
+  const primeraVez = useRef(true);
+  useEffect(() => {
+    if (!primeraVez.current || !iniciales) return;
+    primeraVez.current = false;
+    void leerTodos(soloPdf(iniciales.archivos));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+
   const listas = filas.filter(f => f.estado === 'lista');
-  const leyendo = filas.some(f => f.estado === 'leyendo');
+  const hayLeyendo = filas.some(f => f.estado === 'leyendo');
+  // Las que ya estaban cargadas no se listan: al revisar la carpeta son casi todas.
+  const yaEstaban = filas.filter(f => f.estado === 'ya_cargada').length;
+  const aMostrar = filas.filter(f => f.estado !== 'ya_cargada');
 
   const guardar = async () => {
     setGuardando(true);
@@ -638,20 +714,32 @@ function CargaDeFacturas({ yaCargadas, alCerrar, alGuardar }: {
         </div>
 
         <div className="p-5 overflow-y-auto">
+          {iniciales && (
+            <div className="mb-4 rounded-lg bg-sky-50 ring-1 ring-sky-200 px-4 py-2.5 text-sm text-sky-900">
+              Carpeta <b>{iniciales.carpeta}</b>: {iniciales.archivos.length} PDF
+              {hayLeyendo ? ', leyendo…' : <>, {listas.length} nueva(s) y {yaEstaban} que ya estaban cargadas.</>}
+              {iniciales.salteadas.length > 0 && (
+                <div className="text-xs text-sky-700 mt-0.5">No se revisó: {iniciales.salteadas.join(', ')}.</div>
+              )}
+            </div>
+          )}
           <div
             onDragOver={e => { e.preventDefault(); setEncima(true); }}
             onDragLeave={() => setEncima(false)}
-            onDrop={e => { e.preventDefault(); setEncima(false); void agregar(e.dataTransfer.files); }}
+            onDrop={e => { e.preventDefault(); setEncima(false); agregar(e.dataTransfer.files); }}
             onClick={() => input.current?.click()}
             className={`cursor-pointer rounded-xl border-2 border-dashed p-8 text-center transition ${encima ? 'border-sky-400 bg-sky-50' : 'border-slate-300 hover:bg-slate-50'}`}
           >
             <Upload className="w-6 h-6 mx-auto text-slate-400 mb-2" />
             <p className="text-sm text-slate-700 font-semibold">Arrastrá acá los PDF de las facturas</p>
             <p className="text-xs text-slate-500">o hacé clic para elegirlos (podés elegir varios juntos)</p>
-            <input ref={input} type="file" accept="application/pdf,.pdf" multiple hidden onChange={e => { if (e.target.files) void agregar(e.target.files); e.target.value = ''; }} />
+            <input ref={input} type="file" accept="application/pdf,.pdf" multiple hidden onChange={e => { if (e.target.files) agregar(e.target.files); e.target.value = ''; }} />
           </div>
 
-          {filas.length > 0 && (
+          {!iniciales && yaEstaban > 0 && (
+            <p className="mt-3 text-xs text-slate-500">{yaEstaban} factura(s) ya estaban cargadas y no se vuelven a guardar.</p>
+          )}
+          {aMostrar.length > 0 && (
             <div className="mt-4 overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
@@ -665,7 +753,7 @@ function CargaDeFacturas({ yaCargadas, alCerrar, alGuardar }: {
                   </tr>
                 </thead>
                 <tbody>
-                  {filas.map((r, i) => {
+                  {aMostrar.map((r, i) => {
                     const f = r.factura;
                     return (
                       <tr key={i} className="border-b border-slate-100 align-top">
@@ -705,7 +793,7 @@ function CargaDeFacturas({ yaCargadas, alCerrar, alGuardar }: {
           <button onClick={alCerrar} disabled={guardando} className="px-3 py-2 rounded-lg text-sm text-slate-600 hover:bg-slate-100">Cerrar</button>
           <button
             onClick={() => void guardar()}
-            disabled={guardando || leyendo || listas.length === 0}
+            disabled={guardando || hayLeyendo || listas.length === 0}
             className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold disabled:opacity-40"
           >
             {guardando ? 'Guardando…' : `Guardar ${listas.length} factura(s)`}

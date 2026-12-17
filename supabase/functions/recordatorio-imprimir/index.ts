@@ -4,7 +4,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 //
 // Entre tantos mails se perdían pedidos para imprimir. El control está en el
 // panel (solapa "Para imprimir"); esto es la red de abajo: de lunes a viernes
-// a las 17 (cron "recordatorio-imprimir") manda UN mail a ventas@ y a
+// a las 9 (cron "recordatorio-imprimir") manda UN mail a ventas@ y a
 // santiago@ con los aprobados que nadie marcó como impresos. Si no hay
 // ninguno, no manda nada: así es un mail que llama la atención y no uno más.
 //

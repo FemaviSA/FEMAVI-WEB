@@ -1,5 +1,5 @@
 -- Recordatorio de aprobados sin imprimir (17/12/2026): de lunes a viernes a
--- las 17 (20 UTC) la función recordatorio-imprimir manda un solo mail a
+-- las 9 (12 UTC; pedido de Santiago, antes era a las 17) la función recordatorio-imprimir manda un solo mail a
 -- ventas@ y santiago@ con lo que nadie marcó como impreso. Si no hay nada, no
 -- manda.
 --
@@ -20,7 +20,7 @@ select cron.unschedule('recordatorio-imprimir')
  where exists (select 1 from cron.job where jobname = 'recordatorio-imprimir');
 select cron.schedule(
   'recordatorio-imprimir',
-  '0 20 * * 1-5',
+  '0 12 * * 1-5',
   (select replace(command, 'weekly-blog-post', 'recordatorio-imprimir')
      from cron.job where jobname = 'weekly-blog-post')
 );

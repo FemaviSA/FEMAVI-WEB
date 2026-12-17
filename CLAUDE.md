@@ -89,7 +89,7 @@ por cualquier otra cosa.
 - **Para imprimir** (desde el 17/12/2026): un aprobado sin `orders.impreso_at`
   está en la solapa "Para imprimir" del panel hasta que alguien toca "Ya lo
   imprimí". Si la planilla vuelve a salir por mail (ACTUALIZADO), la base
-  borra la marca. De lunes a viernes a las 17 la función
+  borra la marca. De lunes a viernes a las 9 la función
   `recordatorio-imprimir` manda un mail a ventas@ y santiago@ con los que
   faltan (si no falta ninguno, no manda).
 - **Períodos:** FemWay mide por **mes calendario**. FEMAVI mide por

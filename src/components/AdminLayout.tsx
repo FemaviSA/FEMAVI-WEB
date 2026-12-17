@@ -1,6 +1,6 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useState, useEffect } from 'react';
-import { Package, ExternalLink, LogOut, Menu, X, ChevronRight, Mail, BookOpen, ClipboardList, Users, IdCard, TrendingUp, Receipt } from 'lucide-react';
+import { Package, ExternalLink, LogOut, Menu, X, ChevronRight, Mail, BookOpen, ClipboardList, Users, IdCard, TrendingUp, Receipt, Wallet } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useProyectoAdmin } from '../hooks/useProyectoAdmin';
 import { NOMBRE_PROYECTO } from '../lib/proyectos';
@@ -149,6 +149,12 @@ export function AdminLayout({
             <NavLink to="/admin/factura-interna" className={navItem}>
               <Receipt className="w-4 h-4" />
               <span className="flex-1">Factura interna</span>
+            </NavLink>
+          )}
+          {!cargandoProyecto && (!proyecto || proyecto === 'femway') && (
+            <NavLink to="/admin/cobranzas" className={navItem}>
+              <Wallet className="w-4 h-4" />
+              <span className="flex-1">Cobranzas FemWay</span>
             </NavLink>
           )}
           {!cargandoProyecto && !proyecto && (

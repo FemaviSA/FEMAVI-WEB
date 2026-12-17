@@ -125,25 +125,22 @@ Lo que hay que saber para leer comprobantes:
 - Se sincroniza **solo lo facturado**: un pedido ingresado en el sistema viejo
   no aparece hasta que se factura. Los números van unos días atrás a propósito.
 
-### Cobranzas: lo que todavía NO existe
+### Cobranzas de FemWay (desde el 17/12/2026, rama `cobranzas`)
 
-Al 15/12/2026 **no se sincroniza nada de cobranzas**: no hay saldos, recibos
-ni vencimientos en la base. Lo único cercano es `hist_clientes.cond_pago` y el
-`total` de cada comprobante. En HISTPEDI las posiciones 60 y 107 parecen
-fechas de vencimiento (días 20 y 30), pero no se suben.
+**No se sincronizan del sistema viejo** (decisión del 17/12/2026): las facturas
+pendientes se cargan **arrastrando su PDF** en `/admin/cobranzas`, y los pagos
+se cargan a mano. Pantalla `src/pages/admin/Cobranzas.tsx`, lector del PDF en
+`src/lib/cobranzasLectura.ts` (probado con las 7 facturas de Uraguchi), datos
+en `src/lib/cobranzas.ts`.
 
-**Antes de diseñar nada, preguntarle a Santiago:**
-
-- ¿Cómo se cobra hoy a los clientes de FemWay? ¿Quién lo anota y dónde
-  (sistema viejo, planilla, banco)?
-- ¿Los pagos de FemWay entran solo a su cuenta de banco propia?
-- ¿Qué tiene que ver cada uno: administración, el vendedor, el gerente?
-- ¿Se arranca con lo facturado desde octubre de 2026 o hay deuda anterior?
-
-Puede que las cobranzas estén en otro archivo del sistema viejo que no se
-sincroniza. Si es así, se agrega al sincronizador (ver
-`scripts/legado/rmkf.mjs` y `campos.mjs`); eso lo hace Santiago desde la PC de
-la oficina.
+- Tablas (migración 0114): `cobranzas_facturas`, `cobranzas_vencimientos`
+  (una o más cuotas), `cobranzas_notas` (cada llamado, con "volver a llamar")
+  y `cobranzas_pagos`. El PDF va al bucket privado `cobranzas`.
+- Permisos: `cobranzas_puede()` = admin que ve todo o admin de FemWay. Los
+  vendedores no ven nada.
+- El saldo es total − pagos; los pagos cubren las cuotas en orden.
+- Las facturas traen las cuentas de banco de FEMAVI (Credicoop y Santander),
+  no una de FemWay.
 
 ## Lo técnico
 
@@ -153,7 +150,7 @@ la oficina.
   (viajan dentro del sitio a cada navegador; los datos los protegen los permisos
   de la base), pero el archivo igual no va en git: se lo pasa Santiago copiado.
 - **Supabase**, proyecto `lhqawwjszwjzxxsonvwa`. Migraciones en
-  `supabase/migrations/` numeradas (la última al 15/12/2026 es la 0113); la
+  `supabase/migrations/` numeradas (la última al 17/12/2026 es la 0114); la
   próxima sigue la numeración.
 - **Admin:** `src/pages/admin/*`, layout en `src/components/AdminLayout.tsx`,
   rutas en `src/App.tsx` con `RequireAuth`. `is_admin()` compara el mail del

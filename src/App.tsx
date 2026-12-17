@@ -30,6 +30,7 @@ const Facturacion = lazy(() => import('./pages/admin/Facturacion'));
 const FacturaInterna = lazy(() => import('./pages/admin/FacturaInterna'));
 const ClienteFicha = lazy(() => import('./pages/admin/ClienteFicha'));
 const ClienteFemwayFicha = lazy(() => import('./pages/admin/ClienteFemwayFicha'));
+const Cobranzas = lazy(() => import('./pages/admin/Cobranzas'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 const Blog = lazy(() => import('./pages/Blog'));
 const BlogPost = lazy(() => import('./pages/BlogPost'));
@@ -115,6 +116,7 @@ export default function App() {
           <Route path="/admin/vendedores" element={<RequireAuth><Vendedores /></RequireAuth>} />
           <Route path="/admin/facturacion" element={<RequireAuth><Facturacion /></RequireAuth>} />
           <Route path="/admin/factura-interna" element={<RequireAuth><FacturaInterna /></RequireAuth>} />
+          <Route path="/admin/cobranzas" element={<RequireAuth><Cobranzas /></RequireAuth>} />
           <Route path="/admin/clientes/femway/:codigo" element={<RequireAuth><ClienteFemwayFicha /></RequireAuth>} />
           {/* La ficha de un cliente de FEMAVI la ve tambien el admin de un solo
               proyecto: la base de clientes de FEMAVI es comun a los dos. */}

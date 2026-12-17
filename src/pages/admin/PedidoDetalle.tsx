@@ -6,7 +6,7 @@ import ConsultaArca from '../../components/ConsultaArca';
 import {
   type Pedido, type CambioEstado, type Estado, ETIQUETA_ESTADO, SIGUIENTE,
   cambiarEstado, volverAConfirmar, completarDatos, historialDe, volumenDe, fmtNum, fmtPesos,
-  diferir, cambiarFechaDiferido, fechaDeTexto, diasHasta, fmtDia,
+  diferir, cambiarFechaDiferido, fechaDeTexto, diasHasta, fmtDia, marcarImpreso, fmtFecha,
 } from '../../lib/adminOrders';
 import { sendOrderNotification, CONDICIONES_IVA } from '../../lib/orders';
 
@@ -284,6 +284,42 @@ export default function PedidoDetalle({
           {/* Fuera del momento de aprobar, queda a mano pero sin consultar sola */}
           {!sinAprobar && (
             <ConsultaArca cuitInicial={pedido.cuit} orderId={pedido.id} razonPedido={pedido.company} />
+          )}
+
+          {/* La planilla del aprobado: si alguien la imprimió. Mientras no,
+              el pedido está en la solapa "Para imprimir". */}
+          {pedido.status === 'aprobado' && (
+            pedido.impreso_at ? (
+              <section className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 flex flex-wrap items-center gap-3 text-sm text-emerald-900">
+                <Printer className="w-4 h-4" />
+                <span>
+                  <strong>Impreso</strong>
+                  {pedido.impreso_por === 'antes del control'
+                    ? ' (aprobado antes de que existiera el control)'
+                    : <> el {fmtFecha(pedido.impreso_at)}{pedido.impreso_por ? <> por {pedido.impreso_por}</> : null}</>}
+                </span>
+                <button disabled={trabajando}
+                  onClick={() => hacer(() => marcarImpreso(pedido.id, false))}
+                  className="ml-auto text-xs text-emerald-800 underline disabled:opacity-50">
+                  No, todavía no se imprimió
+                </button>
+              </section>
+            ) : (
+              <section className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 flex flex-wrap items-center gap-3 text-sm text-red-800">
+                <Printer className="w-4 h-4" />
+                <span>
+                  <strong>Falta imprimir la planilla.</strong>
+                  {pedido.aprobado_notificado_at
+                    ? <> Salió por mail a ventas@ el {fmtFecha(pedido.aprobado_notificado_at)}.</>
+                    : ' No salió el mail de aprobado.'}
+                </span>
+                <button disabled={trabajando}
+                  onClick={() => hacer(() => marcarImpreso(pedido.id, true))}
+                  className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50">
+                  <Check className="w-3.5 h-3.5" /> Ya lo imprimí
+                </button>
+              </section>
+            )
           )}
 
           {/* Acciones */}

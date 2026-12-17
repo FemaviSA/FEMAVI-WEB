@@ -81,6 +81,25 @@ export interface Pedido {
   diferido_para?: string | null;
   /** Cuándo salió el aviso "DIFERIDO, no enviar" a ventas@. */
   diferido_notificado_at?: string | null;
+  /** Cuándo se imprimió la planilla del aprobado. Si la planilla vuelve a
+   *  salir (ACTUALIZADO), la base lo borra y vuelve a "Para imprimir". */
+  impreso_at?: string | null;
+  /** Quién lo marcó como impreso (lo pone la base). */
+  impreso_por?: string | null;
+}
+
+/** Aprobado y sin imprimir: va a la solapa "Para imprimir". */
+export const paraImprimir = (p: Pedido) => p.status === 'aprobado' && !p.impreso_at;
+
+/** Marca (o desmarca) la planilla de un aprobado como impresa. */
+export async function marcarImpreso(id: number, impreso: boolean): Promise<void> {
+  const { data, error } = await supabase
+    .from('orders')
+    .update({ impreso_at: impreso ? new Date().toISOString() : null })
+    .eq('id', id).eq('status', 'aprobado')
+    .select('id');
+  if (error) throw new Error(error.message);
+  if (!data?.length) throw new Error('El pedido ya no está aprobado. Actualizá la página.');
 }
 
 export interface Vendedor {

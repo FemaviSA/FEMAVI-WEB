@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { NOMBRE_PROYECTO, PROYECTOS, type Proyecto } from '../../lib/proyectos';
-import { Download, Loader2, Plus, RefreshCw, Search } from 'lucide-react';
+import { Check, Download, Loader2, Plus, Printer, RefreshCw, Search } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AdminLayout } from '../../components/AdminLayout';
 import { useProyectoAdmin } from '../../hooks/useProyectoAdmin';
@@ -8,7 +8,7 @@ import PedidoDetalle, { ChipEstado } from './PedidoDetalle';
 import {
   type Pedido, type Vendedor, type Estado, ESTADOS, ETIQUETA_ESTADO,
   listarPedidos, listarVendedores, volumenDe, fmtNum, fmtPesos, fmtFecha, exportarCsv,
-  diasHasta, fmtDia,
+  diasHasta, fmtDia, paraImprimir, marcarImpreso,
 } from '../../lib/adminOrders';
 
 /**
@@ -31,7 +31,8 @@ function SaleEl({ fecha }: { fecha: string }) {
   );
 }
 
-type Pestaña = Estado | 'todos';
+// "Para imprimir" no es un estado: son los aprobados que nadie marcó como impresos.
+type Pestaña = Estado | 'todos' | 'imprimir';
 
 // Día en hora argentina (AAAA-MM-DD). Con toISOString un pedido de las 22 hs
 // caería en el día siguiente.
@@ -117,12 +118,23 @@ export default function Pedidos() {
   const conteo = useMemo(() => {
     const c: Record<string, number> = { todos: filtradosSinEstado.length };
     for (const e of ESTADOS) c[e] = 0;
-    for (const p of filtradosSinEstado) c[p.status] = (c[p.status] ?? 0) + 1;
+    c.imprimir = 0;
+    for (const p of filtradosSinEstado) {
+      c[p.status] = (c[p.status] ?? 0) + 1;
+      if (paraImprimir(p)) c.imprimir++;
+    }
     return c;
   }, [filtradosSinEstado]);
 
   const visibles = useMemo(() => {
-    const lista = pestaña === 'todos' ? filtradosSinEstado : filtradosSinEstado.filter(p => p.status === pestaña);
+    const lista = pestaña === 'todos' ? filtradosSinEstado
+      : pestaña === 'imprimir' ? filtradosSinEstado.filter(paraImprimir)
+        : filtradosSinEstado.filter(p => p.status === pestaña);
+    // Para imprimir: el que se aprobó primero arriba, que es el que más espera.
+    if (pestaña === 'imprimir') {
+      return [...lista].sort((a, b) => (a.aprobado_notificado_at ?? a.status_changed_at ?? '')
+        .localeCompare(b.aprobado_notificado_at ?? b.status_changed_at ?? ''));
+    }
     // Diferidos: por el día en que salen, el más cercano arriba.
     if (pestaña === 'diferido') {
       return [...lista].sort((a, b) => (a.diferido_para ?? '9999').localeCompare(b.diferido_para ?? '9999'));
@@ -130,6 +142,19 @@ export default function Pedidos() {
     return lista;
   }, [filtradosSinEstado, pestaña]);
   const verSale = pestaña === 'diferido';
+  const verImprimir = pestaña === 'imprimir';
+  const [marcando, setMarcando] = useState<number | null>(null);
+  const yaImpreso = async (id: number) => {
+    setMarcando(id);
+    try {
+      await marcarImpreso(id, true);
+      await cargar();
+    } catch (e: any) {
+      setError(e?.message ?? 'No se pudo marcar.');
+    } finally {
+      setMarcando(null);
+    }
+  };
 
   // Los rechazados no suman, salvo que se esté mirando justamente esa pestaña.
   const totales = useMemo(() => {
@@ -173,6 +198,7 @@ export default function Pedidos() {
       <div className="flex gap-2 mb-4">
         {(proyectoFijo ? [] : PROYECTOS).map(k => {
           const nuevos = pedidos.filter(p => p.proyecto === k && p.status === 'recibido').length;
+          const sinImprimir = pedidos.filter(p => p.proyecto === k && paraImprimir(p)).length;
           const activo = proyecto === k;
           return (
             <button key={k} onClick={() => setProyecto(k)}
@@ -183,6 +209,12 @@ export default function Pedidos() {
               {nuevos > 0 && (
                 <span className={`ml-2 px-1.5 py-0.5 rounded-full text-[10px] ${activo ? 'bg-white/20' : 'bg-amber-500 text-white'}`}>
                   {nuevos}
+                </span>
+              )}
+              {sinImprimir > 0 && (
+                <span title="Aprobados sin imprimir"
+                  className="ml-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] bg-red-600 text-white">
+                  <Printer className="w-2.5 h-2.5" />{sinImprimir}
                 </span>
               )}
             </button>
@@ -210,7 +242,17 @@ export default function Pedidos() {
 
       {/* Pestañas por estado */}
       <div className="flex gap-1 overflow-x-auto pb-1 mb-4">
-        {(['recibido', 'a_confirmar', 'diferido', 'aprobado', 'rechazado', 'todos'] as Pestaña[]).map(e => (
+        {/* Lo aprobado que nadie imprimió: en rojo mientras haya alguno. */}
+        <button onClick={() => setPestaña('imprimir')}
+          className={`whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold transition ${
+            pestaña === 'imprimir' ? 'bg-red-600 text-white'
+              : conteo.imprimir ? 'bg-red-50 text-red-700 ring-1 ring-red-200 hover:bg-red-100'
+                : 'text-slate-600 hover:bg-slate-100'}`}>
+          <Printer className="w-4 h-4" /> Para imprimir
+          <span className={`ml-1 text-xs ${pestaña === 'imprimir' ? 'text-red-100' : conteo.imprimir ? 'text-red-600 font-bold' : 'text-slate-400'}`}>{conteo.imprimir ?? 0}</span>
+        </button>
+        <span className="w-px bg-slate-200 mx-1" />
+        {(['recibido', 'a_confirmar', 'diferido', 'aprobado', 'rechazado', 'todos'] as const).map(e => (
           <button key={e} onClick={() => setPestaña(e)}
             className={`whitespace-nowrap px-3 py-2 rounded-lg text-sm font-medium transition ${
               pestaña === e ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
@@ -274,7 +316,8 @@ export default function Pedidos() {
           <div className="flex items-center gap-2 p-8 text-slate-500 text-sm"><Loader2 className="w-4 h-4 animate-spin" /> Cargando…</div>
         ) : visibles.length === 0 ? (
           <div className="p-8 text-center text-slate-500 text-sm">
-            {pedidos.length === 0 ? 'Todavía no entró ningún pedido.' : 'No hay pedidos con estos filtros.'}
+            {pedidos.length === 0 ? 'Todavía no entró ningún pedido.'
+              : verImprimir && !hayFiltros ? 'Está todo impreso.' : 'No hay pedidos con estos filtros.'}
           </div>
         ) : (
           <table className="w-full text-sm min-w-[820px]">
@@ -288,7 +331,8 @@ export default function Pedidos() {
                 <th className="text-left px-4 py-3">Cta.</th>
                 <th className="text-right px-4 py-3">Volumen</th>
                 <th className="text-right px-4 py-3">Total</th>
-                <th className="text-left px-4 py-3">Estado</th>
+                <th className="text-left px-4 py-3">{verImprimir ? 'Aprobado' : 'Estado'}</th>
+                {verImprimir && <th className="px-4 py-3" />}
               </tr>
             </thead>
             <tbody>
@@ -318,6 +362,11 @@ export default function Pedidos() {
                       {v.volumen ? `${fmtNum(v.volumen)} L/kg` : '—'}
                     </td>
                     <td className="px-4 py-3 text-right font-semibold text-slate-900 whitespace-nowrap">{fmtPesos.format(Number(p.total) || 0)}</td>
+                    {verImprimir ? (
+                      <td className="px-4 py-3 text-slate-500 whitespace-nowrap">
+                        {p.aprobado_notificado_at ? fmtFecha(p.aprobado_notificado_at) : 'sin mail'}
+                      </td>
+                    ) : (
                     <td className="px-4 py-3">
                       <ChipEstado estado={p.status} />
                       {/* En las otras solapas, el diferido dice igual cuándo sale. */}
@@ -334,6 +383,17 @@ export default function Pedidos() {
                         </span>
                       )}
                     </td>
+                    )}
+                    {verImprimir && (
+                      <td className="px-4 py-3 text-right">
+                        <button disabled={marcando === p.id}
+                          onClick={e => { e.stopPropagation(); yaImpreso(p.id); }}
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50">
+                          {marcando === p.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                          Ya lo imprimí
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}

@@ -86,6 +86,12 @@ por cualquier otra cosa.
   FemWay es de **un solo vendedor**.
 - **Estados del pedido:** recibido → a confirmar → aprobado, o rechazado;
   además "diferido" (manual, con fecha). **Solo `aprobado` cuenta** como venta.
+- **Para imprimir** (desde el 17/12/2026): un aprobado sin `orders.impreso_at`
+  está en la solapa "Para imprimir" del panel hasta que alguien toca "Ya lo
+  imprimí". Si la planilla vuelve a salir por mail (ACTUALIZADO), la base
+  borra la marca. De lunes a viernes a las 17 la función
+  `recordatorio-imprimir` manda un mail a ventas@ y santiago@ con los que
+  faltan (si no falta ninguno, no manda).
 - **Períodos:** FemWay mide por **mes calendario**. FEMAVI mide por
   **ciclo**, que va adelantado al almanaque y cierra cada vendedor.
 - **1 L = 1 kg:** el volumen es un solo número. Cantidad = total en L/kg,

@@ -165,7 +165,7 @@ en `src/lib/cobranzas.ts`.
   (viajan dentro del sitio a cada navegador; los datos los protegen los permisos
   de la base), pero el archivo igual no va en git: se lo pasa Santiago copiado.
 - **Supabase**, proyecto `lhqawwjszwjzxxsonvwa`. Migraciones en
-  `supabase/migrations/` numeradas (la última al 30/12/2026 es la 0117); la
+  `supabase/migrations/` numeradas (la última al 30/12/2026 es la 0118); la
   próxima sigue la numeración.
 - **Admin:** `src/pages/admin/*`, layout en `src/components/AdminLayout.tsx`,
   rutas en `src/App.tsx` con `RequireAuth`. `is_admin()` compara el mail del

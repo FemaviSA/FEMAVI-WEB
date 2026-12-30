@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle, ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp, FileDown, Loader2, Pencil, RefreshCw,
+  AlertTriangle, ChevronDown, ChevronRight, ChevronsUpDown, ChevronUp, FileDown, Loader2, Lock, LockOpen, Pencil, RefreshCw,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/AdminLayout';
 import { fmtNum, fmtPesos } from '../../lib/adminOrders';
 import {
-  facturaInterna, guardarCostoQuimwey, mesesFacturaInterna,
+  cerrarFacturaInterna, facturaInterna, guardarCostoQuimwey, mesesFacturaInterna, reabrirFacturaInterna, textoAjuste,
   type ClaseComprobante, type ComprobanteInterno, type FacturaInterna as Datos,
 } from '../../lib/facturaInterna';
 import { elegirCarpeta, guardarEnCarpeta, sePuedeElegirCarpeta } from '../../lib/carpetaLocal';
@@ -16,6 +16,9 @@ import { elegirCarpeta, guardarEnCarpeta, sePuedeElegirCarpeta } from '../../lib
 //
 // Va por lo que salió: la bonificación no resta, lo sin cargo entra, las notas
 // de crédito restan. La primera factura (octubre 2026) se lleva septiembre.
+//
+// Un mes cerrado no cambia más: lo que aparezca después entra en el mes abierto
+// como "ajuste de meses anteriores" (migración 0117).
 
 const PRIMER_MES = '2026-10-01';
 const CARPETA_PDF = 'factura-interna';
@@ -112,6 +115,74 @@ function CampoCosto({ articulo, costo, mes, alGuardar, abierto = false }: {
   );
 }
 
+/** Confirmar el cierre o la reapertura, con el número a la vista. */
+function PanelCierre({ datos, alTerminar, alCancelar }: {
+  datos: Datos; alTerminar: () => void; alCancelar: () => void;
+}) {
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const reabrir = !!datos.cierre;
+  const faltan = datos.sin_costo.length;
+  const pendientes = datos.sin_facturar?.length ?? 0;
+  const total = fmtPesos.format(datos.totales.a_facturar);
+  const enCurso = diaAR(new Date()) < datos.hasta;
+
+  const confirmar = async () => {
+    setEnviando(true);
+    setError(null);
+    try {
+      if (reabrir) await reabrirFacturaInterna(datos.mes);
+      else await cerrarFacturaInterna(datos.mes, datos.totales.neto);
+      alTerminar();
+    } catch (e) {
+      setError((e as Error).message);
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <section className="rounded-xl bg-white border border-slate-300 p-4 mb-6">
+      <div className="text-sm font-bold text-slate-900 mb-2">
+        {reabrir ? `¿Reabrir ${datos.nombre}?` : `¿Cerrar ${datos.nombre} en ${total}?`}
+      </div>
+      <ul className="text-sm text-slate-600 space-y-1 mb-3">
+        {reabrir ? (
+          <li>El total vuelve a calcularse con lo que haya hoy y puede dejar de coincidir con lo que ya se le pasó a FemWay.</li>
+        ) : (
+          <>
+            <li>El número y el detalle quedan fijos. Lo que aparezca después entra en el mes siguiente.</li>
+            {faltan > 0 && (
+              <li className="text-red-700 font-semibold">
+                {faltan === 1 ? 'Hay un artículo sin costo' : `Hay ${faltan} artículos sin costo`}: hay que cargarlo antes de cerrar.
+              </li>
+            )}
+            {pendientes > 0 && (
+              <li className="text-amber-700">
+                {pendientes === 1 ? 'Hay un remito sin facturar' : `Hay ${pendientes} remitos sin facturar`}: si se factura después, entra en el mes siguiente.
+              </li>
+            )}
+            {enCurso && <li className="text-amber-700">El mes todavía no terminó: lo que salga hasta fin de mes entra en el siguiente.</li>}
+            {datos.totales.neto < 0 && (
+              <li>Quedan {fmtPesos.format(-datos.totales.neto)} a favor de FemWay, que se descuentan el mes siguiente.</li>
+            )}
+          </>
+        )}
+      </ul>
+      {error && <div className="text-sm text-red-700 mb-3">{error}</div>}
+      <div className="flex gap-2">
+        <button onClick={alCancelar} disabled={enviando}
+          className="px-3 py-2 rounded-lg border border-slate-200 text-sm text-slate-700 hover:bg-slate-50">
+          Cancelar
+        </button>
+        <button onClick={confirmar} disabled={enviando || (!reabrir && faltan > 0)}
+          className="px-3 py-2 rounded-lg bg-slate-900 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">
+          {enviando ? 'Un momento…' : reabrir ? 'Reabrir' : `Cerrar en ${total}`}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 type Lista = 'productos' | 'comprobantes';
 
 // Los comprobantes se ordenan tocando el encabezado. El primer toque va en el
@@ -163,6 +234,7 @@ export default function FacturaInterna() {
   const [datos, setDatos] = useState<Datos | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [confirmando, setConfirmando] = useState(false);
   const [vuelta, setVuelta] = useState(0);
   const recargar = useCallback(() => setVuelta(v => v + 1), []);
 
@@ -222,6 +294,13 @@ export default function FacturaInterna() {
       crumbs={[{ label: 'Factura interna' }]}
       actions={
         <div className="flex items-center gap-2">
+          {datos && (datos.puede_cerrar || datos.puede_reabrir) && (
+            <button onClick={() => setConfirmando(true)} disabled={cargando}
+              className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              {datos.cierre ? <LockOpen className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+              {datos.cierre ? 'Reabrir' : 'Cerrar mes'}
+            </button>
+          )}
           <button onClick={() => exportarPdf()} disabled={!datos || cargando || exportando}
             className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-900 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">
             {exportando ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />} Exportar PDF
@@ -242,7 +321,7 @@ export default function FacturaInterna() {
       {/* Mes */}
       <div className="flex flex-wrap items-center gap-2 mb-4">
         {opciones.map(m => (
-          <button key={m} onClick={() => { setMes(m); setAbiertos(new Set()); }}
+          <button key={m} onClick={() => { setMes(m); setAbiertos(new Set()); setConfirmando(false); }}
             className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${mes === m
               ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
             {nombreMes(m)}
@@ -269,21 +348,37 @@ export default function FacturaInterna() {
         </div>
       ) : datos && t && (
         <div className={cargando ? 'opacity-60' : ''}>
+          <div className="mb-3">
+            {datos.cierre ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <Lock className="w-3.5 h-3.5" />
+                Cerrado el {new Date(datos.cierre.cerrado_at).toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' })} por {datos.cierre.cerrado_por}. Este número ya no cambia.
+              </span>
+            ) : (
+              <span className="inline-flex px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">Abierto</span>
+            )}
+          </div>
+
+          {confirmando && !cargando && (datos.puede_cerrar || datos.puede_reabrir) && (
+            <PanelCierre datos={datos} alCancelar={() => setConfirmando(false)}
+              alTerminar={() => { setConfirmando(false); recargar(); }} />
+          )}
+
           <div className="text-xs text-slate-400 mb-3">
             {datos.mes === PRIMER_MES
               ? <>Primera factura: incluye todo lo anterior, hasta el {fechaCorta(datos.hasta)}.</>
               : <>Del {fechaCorta(datos.desde)} al {fechaCorta(datos.hasta)}.</>}
-            {mesEnCurso && datos.ultimo_comprobante && (
+            {mesEnCurso && !datos.cierre && datos.ultimo_comprobante && (
               <> Mes en curso: el último comprobante sincronizado es del {fechaCorta(datos.ultimo_comprobante)}.</>
             )}
             {datos.lista && (
-              <> Costos: lista {datos.lista.nombre}, vigente desde el {fechaCorta(datos.lista.desde)}. Un costo que se cargue acá vale para esa lista; los meses con otra lista no cambian.</>
+              <> Costos: lista {datos.lista.nombre}, vigente desde el {fechaCorta(datos.lista.desde)}.{!datos.cierre && ' Un costo que se cargue acá vale para esa lista; los meses con otra lista no cambian.'}</>
             )}
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 mb-4">
-            <Tarjeta fuerte rotulo="A facturar a FemWay" valor={fmtPesos.format(t.costo)}
-              pie={`${fmtNum(t.comprobantes)} comprobantes · ${fmtNum(t.kg)} L/kg`} />
+            <Tarjeta fuerte rotulo="A facturar a FemWay" valor={fmtPesos.format(t.a_facturar)}
+              pie={t.neto < 0 ? `${fmtPesos.format(-t.neto)} a favor de FemWay` : `${fmtNum(t.comprobantes)} comprobantes · ${fmtNum(t.kg)} L/kg`} />
             {/* Lo facturado de verdad (remitos y papelitos del sistema viejo), no los
                 pedidos aprobados de la solapa Facturación. */}
             <Tarjeta rotulo="Facturado a clientes" valor={fmtPesos.format(t.facturado)}
@@ -295,6 +390,45 @@ export default function FacturaInterna() {
             <Tarjeta rotulo="Notas de crédito" valor={fmtPesos.format(t.notas_credito)} pie="lo que volvió" />
             <Tarjeta rotulo="Sin cargo" valor={fmtPesos.format(t.sin_cargo)} pie="muestras, dispenser…" />
           </div>
+
+          {/* Lo de meses ya cerrados que se cobra o se descuenta en este. */}
+          {(datos.ajustes.length > 0 || t.saldo_anterior !== 0) && (
+            <section className="rounded-xl bg-white border border-slate-200 p-4 mb-6">
+              <div className="flex flex-wrap justify-between gap-2 text-sm font-bold text-slate-900 mb-2">
+                <span>Ajustes de meses anteriores</span>
+                <span className={t.ajustes + t.saldo_anterior < 0 ? 'text-red-600' : ''}>{fmtPesos.format(t.ajustes + t.saldo_anterior)}</span>
+              </div>
+              <p className="text-xs text-slate-500 mb-1">
+                Mercadería de este mes: {fmtPesos.format(t.costo - t.ajustes)}. Lo de acá abajo es de meses ya cerrados y está incluido en el total a facturar.
+              </p>
+              {t.saldo_anterior !== 0 && (
+                <div className="flex justify-between gap-4 border-t border-slate-100 py-2.5 text-sm">
+                  <span className="font-semibold text-slate-900">Saldo a favor de FemWay del mes anterior</span>
+                  <span className="font-semibold text-red-600">{fmtPesos.format(t.saldo_anterior)}</span>
+                </div>
+              )}
+              {datos.ajustes.map(a => {
+                const { titulo, detalle } = textoAjuste(a);
+                return (
+                  <div key={`${a.motivo}-${a.comprobante}-${a.pedido}`} className="flex justify-between gap-4 border-t border-slate-100 py-2.5 text-sm">
+                    <div>
+                      <span className="font-semibold text-slate-900">{titulo}</span>
+                      <span className="text-slate-700"> · {a.cliente ?? '—'}</span>
+                      <div className="text-xs text-slate-500">{detalle}</div>
+                      {a.renglones.map((r, i) => (
+                        <div key={i} className="text-xs text-slate-500">
+                          {r.producto} ({r.articulo}): {fmtNum(r.kg)} L/kg × {r.costo == null ? 'sin costo' : fmtPesos.format(r.costo)}
+                        </div>
+                      ))}
+                    </div>
+                    <span className={`font-semibold whitespace-nowrap ${a.importe != null && a.importe < 0 ? 'text-red-600' : 'text-slate-900'}`}>
+                      {pesos(a.importe)}
+                    </span>
+                  </div>
+                );
+              })}
+            </section>
+          )}
 
           {/* Lo que no tiene costo no suma: tiene que verse antes que nada. */}
           {datos.sin_costo.length > 0 && (
@@ -308,12 +442,12 @@ export default function FacturaInterna() {
               </p>
               <div className="space-y-2">
                 {datos.sin_costo.map(s => (
-                  <div key={s.articulo} className="flex flex-wrap items-center gap-3 text-sm">
+                  <div key={`${s.lista}-${s.articulo}`} className="flex flex-wrap items-center gap-3 text-sm">
                     <span className="w-64 font-semibold text-slate-900">
                       {s.producto} <span className="text-slate-400 font-normal">({s.articulo})</span>
                     </span>
                     <span className="w-20 text-right text-slate-600">{fmtNum(s.kg)} L/kg</span>
-                    <CampoCosto articulo={s.articulo} costo={null} mes={datos.mes} alGuardar={recargar} abierto />
+                    <CampoCosto articulo={s.articulo} costo={null} mes={s.lista ?? datos.mes} alGuardar={recargar} abierto />
                   </div>
                 ))}
               </div>
@@ -327,12 +461,13 @@ export default function FacturaInterna() {
               <div className="flex items-center gap-2 text-sm font-bold text-violet-900 mb-1">
                 <AlertTriangle className="w-4 h-4" />
                 {datos.sin_facturar!.length === 1
-                  ? 'Un remito de este mes todavía sin facturar'
-                  : `${datos.sin_facturar!.length} remitos de este mes todavía sin facturar`}
+                  ? 'Un remito todavía sin facturar'
+                  : `${datos.sin_facturar!.length} remitos todavía sin facturar`}
               </div>
               <p className="text-xs text-violet-800 mb-3">
-                La mercadería ya salió, así que va a entrar en este mes. Hasta que se facture no
-                suma, y el total de acá arriba va a subir cuando se facture.
+                {datos.cierre
+                  ? 'Estaban así al cerrar el mes. Cuando se facturen entran en el mes abierto.'
+                  : 'La mercadería ya salió, así que va a entrar en este mes. Hasta que se facture no suma, y el total de acá arriba va a subir cuando se facture.'}
               </p>
               <ul className="space-y-1">
                 {datos.sin_facturar!.map(s => (
@@ -419,7 +554,9 @@ export default function FacturaInterna() {
                         <td className="px-4 py-2.5 text-right text-slate-500">{p.sin_cargo ? fmtNum(p.sin_cargo) : '—'}</td>
                         <td className="px-4 py-2.5 text-right text-red-600">{p.volvio ? `−${fmtNum(p.volvio)}` : '—'}</td>
                         <td className="px-4 py-2.5 text-right">
-                          <CampoCosto key={`${datos.mes}-${p.articulo}-${p.costo}`} articulo={p.articulo} costo={p.costo} mes={datos.mes} alGuardar={recargar} />
+                          {datos.cierre
+                            ? <span className="text-slate-600">{pesos(p.costo)}</span>
+                            : <CampoCosto key={`${datos.mes}-${p.articulo}-${p.costo}`} articulo={p.articulo} costo={p.costo} mes={datos.mes} alGuardar={recargar} />}
                         </td>
                         <td className={`px-4 py-2.5 text-right font-semibold ${p.importe == null ? 'text-amber-600' : 'text-slate-900'}`}>
                           {p.importe == null ? 'sin costo' : fmtPesos.format(p.importe)}

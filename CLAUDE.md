@@ -5,7 +5,7 @@ detalle está en **`TRASPASO.md`** (escrito el 30/09/2026 mirando la base). Si
 algo de acá contradice lo que ves en la base, **gana la base**: avisá y corregí
 este archivo.
 
-Última revisión: 15/12/2026.
+Última revisión: 30/12/2026.
 
 ---
 
@@ -131,6 +131,15 @@ Lo que hay que saber para leer comprobantes:
 - Se sincroniza **solo lo facturado**: un pedido ingresado en el sistema viejo
   no aparece hasta que se factura. Los números van unos días atrás a propósito.
 
+### Factura interna FEMAVI → FemWay: cierre de mes (migración 0117)
+
+- Un mes **cerrado no cambia más**: `admin_factura_interna` devuelve lo guardado
+  en `factura_interna_cierres`. Cierra y reabre solo Santiago, en orden.
+- Lo que aparece después de cerrar (devolución, comprobante tardío, anulado o
+  corregido) va al mes abierto como **"ajuste de meses anteriores"**. La
+  devolución entra en el mes de la NC, **al costo con que se cobró**.
+- Un saldo negativo queda a favor de FemWay y se descuenta el mes siguiente.
+
 ### Cobranzas de FemWay (desde el 17/12/2026, rama `cobranzas`)
 
 **No se sincronizan del sistema viejo** (decisión del 17/12/2026): las facturas
@@ -156,7 +165,7 @@ en `src/lib/cobranzas.ts`.
   (viajan dentro del sitio a cada navegador; los datos los protegen los permisos
   de la base), pero el archivo igual no va en git: se lo pasa Santiago copiado.
 - **Supabase**, proyecto `lhqawwjszwjzxxsonvwa`. Migraciones en
-  `supabase/migrations/` numeradas (la última al 17/12/2026 es la 0114); la
+  `supabase/migrations/` numeradas (la última al 30/12/2026 es la 0117); la
   próxima sigue la numeración.
 - **Admin:** `src/pages/admin/*`, layout en `src/components/AdminLayout.tsx`,
   rutas en `src/App.tsx` con `RequireAuth`. `is_admin()` compara el mail del
